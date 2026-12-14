@@ -204,9 +204,7 @@ public class SmbNasService {
     private List<String> listSmbDateFolders(NasSettingsEntity s) throws IOException {
         List<String> folders = new ArrayList<>();
         try (SmbHandle h = openShare(s)) {
-            DiskShare share = h.share;
-            String base = normalizeSmbPath(s.getBasePath());
-            for (FileIdBothDirectoryInformation info : share.list(base)) {
+            for (FileIdBothDirectoryInformation info : h.baseListing) {
                 String name = info.getFileName();
                 if (".".equals(name) || "..".equals(name)) continue;
                 boolean isDir = EnumWithValue.EnumUtils.isSet(
@@ -226,7 +224,7 @@ public class SmbNasService {
         try (SmbHandle h = openShare(s)) {
             DiskShare share = h.share;
             String base = normalizeSmbPath(s.getBasePath());
-            for (FileIdBothDirectoryInformation entry : share.list(base)) {
+            for (FileIdBothDirectoryInformation entry : h.baseListing) {
                 String name = entry.getFileName();
                 if (".".equals(name) || "..".equals(name)) continue;
                 boolean isDir = EnumWithValue.EnumUtils.isSet(
@@ -238,7 +236,12 @@ public class SmbNasService {
                     if (filterDateFolders != null && !filterDateFolders.isEmpty() && !filterDateFolders.contains(name)) {
                         continue;
                     }
-                    collectSmbFilesRecursive(share, s, name, entryPath, discovered, 0);
+                    try {
+                        collectSmbFilesRecursive(share, s, name, entryPath, discovered, 0);
+                    } catch (Exception folderEx) {
+                        log.warn("SMB [{}] : lecture du dossier '{}' échouée ({}), dossier ignoré pour ce scan.",
+                                h.strategy, entryPath, describe(folderEx));
+                    }
                 } else if (isAudioFile(name) && (filterDateFolders == null || filterDateFolders.isEmpty())) {
                     Instant mtime = entry.getChangeTime() != null ? entry.getChangeTime().toInstant() : Instant.now();
                     String remoteUri = String.format("smb://%s/%s/%s", s.getHost(), s.getShareName(), entryPath.replace('\\', '/'));
@@ -457,9 +460,12 @@ public class SmbNasService {
         final Connection connection;
         final Session session;
         final DiskShare share;
-        final boolean encrypted;
-        SmbHandle(SMBClient client, Connection connection, Session session, DiskShare share, boolean encrypted) {
-            this.client = client; this.connection = connection; this.session = session; this.share = share; this.encrypted = encrypted;
+        final String strategy;
+        final List<FileIdBothDirectoryInformation> baseListing;
+        SmbHandle(SMBClient client, Connection connection, Session session, DiskShare share,
+                  String strategy, List<FileIdBothDirectoryInformation> baseListing) {
+            this.client = client; this.connection = connection; this.session = session; this.share = share;
+            this.strategy = strategy; this.baseListing = baseListing;
         }
         @Override
         public void close() {
@@ -529,22 +535,28 @@ public class SmbNasService {
             session = authenticateChecked(connection, auth, s);
             share = connectShareChecked(session, s);
             String base = normalizeSmbPath(s.getBasePath());
+            List<FileIdBothDirectoryInformation> listing;
+            long t0 = System.currentTimeMillis();
             try {
                 if (!base.isEmpty() && !share.folderExists(base)) {
                     throw new SmbStageException("Partage ouvert mais le dossier '" + base + "' est introuvable dans "
                             + s.getShareName() + " (vérifier NAS_BASE_PATH).", false, null);
                 }
+                // Lecture réelle du dossier de base : prouve que la stratégie tient sur un gros listing
+                listing = share.list(base);
             } catch (SmbStageException e) {
                 throw e;
             } catch (Exception e) {
-                SmbStageException ex = new SmbStageException("Partage ouvert, mais la lecture de '" + base + "' a échoué ("
-                        + describe(e) + ")", false, e);
+                SmbStageException ex = new SmbStageException("Partage ouvert, mais le listing de '" + base + "' a échoué après "
+                        + (System.currentTimeMillis() - t0) + " ms (" + describe(e) + ")", false, e);
                 ex.retryable = true;
                 throw ex;
             }
-            return new SmbHandle(client, connection, session, share, st.encrypt());
+            log.info("SMB [{}] : {} entrées listées dans '{}' en {} ms.", st.label(), listing.size(), base,
+                    System.currentTimeMillis() - t0);
+            return new SmbHandle(client, connection, session, share, st.label(), listing);
         } catch (SmbStageException ex) {
-            new SmbHandle(client, connection, session, share, st.encrypt()).close();
+            new SmbHandle(client, connection, session, share, st.label(), null).close();
             throw ex;
         }
     }
@@ -562,7 +574,10 @@ public class SmbNasService {
                 .withEncryptData(st.encrypt())
                 .withTimeout(30, TimeUnit.SECONDS)
                 .withSoTimeout(45, TimeUnit.SECONDS)
-                .withMultiProtocolNegotiate(true);
+                .withMultiProtocolNegotiate(true)
+                // Requêtes de 64 Ko = 1 seul crédit SMB : évite les "Timeout expired" quand le serveur
+                // (ou le VPN) n'accorde pas assez de crédits pour les gros buffers par défaut (1 Mo).
+                .withBufferSize(64 * 1024);
         if (st.dialects() != null) b.withDialects(st.dialects());
         return b.build();
     }
