@@ -5,9 +5,17 @@
 #   docker compose up -d --build
 #
 # Application : http://10.10.10.25:3344  (seul port ouvert sur le réseau)
+# La base Postgres tourne dans Docker sur le même serveur (conteneur detectaud-db).
 # Le frontend appelle le backend en interne (http://backend:2344) : aucune URL
 # d'API à compiler dans le frontend, changer d'IP ne demande pas de rebuild.
 # ==============================================================================
+
+# Logs limités (sinon ils remplissent le disque)
+x-logging: &logging
+  driver: "json-file"
+  options:
+    max-size: "50m"
+    max-file: "5"
 
 services:
   postgres:
@@ -16,14 +24,15 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-detectaud}
-      POSTGRES_USER: ${POSTGRES_USER:-detectaud}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Renseignez POSTGRES_PASSWORD dans .env}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-password}
       TZ: ${TZ:-Africa/Casablanca}
     ports:
-      # Accessible seulement depuis le serveur lui-même (pgAdmin via tunnel SSH)
+      # Accessible seulement depuis le serveur (pour pgAdmin depuis votre PC : enlevez "127.0.0.1:")
       - "127.0.0.1:${POSTGRES_PORT:-5436}:5432"
     volumes:
       - detectaud_pgdata:/var/lib/postgresql/data
+    logging: *logging
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
@@ -53,6 +62,9 @@ services:
     volumes:
       # Modèles Whisper téléchargés une seule fois, conservés entre les rebuilds
       - detectaud_models:/app/models
+    # Whisper "small" x 3 workers ~ 3 Go. Ajustez à la RAM du serveur.
+    mem_limit: ${AI_MEM_LIMIT:-6g}
+    logging: *logging
 
   backend:
     build: ./backend
@@ -66,8 +78,8 @@ services:
     environment:
       BACKEND_PORT: 2344
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-detectaud}
-      POSTGRES_USER: ${POSTGRES_USER:-detectaud}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-password}
       AI_SERVICE_URL: http://ai-service:8000
       AUDIO_CACHE_DIR: /app/data/audio-cache
       NAS_MODE: ${NAS_MODE:-SMB}
@@ -92,19 +104,39 @@ services:
     # Si le serveur ne résout pas nas.kyntus.fr, décommentez et mettez l'IP du NAS :
     # extra_hosts:
     #   - "nas.kyntus.fr:10.10.10.X"
+    # La JVM prend 60 % de cette limite (MaxRAMPercentage)
+    mem_limit: ${BACKEND_MEM_LIMIT:-3g}
+    # /actuator/health vérifie aussi la connexion à Postgres. Sans curl/wget dans l'image : bash /dev/tcp.
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/2344 && printf \"GET /actuator/health HTTP/1.0\\r\\n\\r\\n\" >&3 && grep -q UP <&3'"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+    logging: *logging
 
   frontend:
     build: ./frontend
     container_name: detectaud-frontend
     restart: unless-stopped
     depends_on:
-      - backend
+      backend:
+        # Pas de "502 backend injoignable" au démarrage
+        condition: service_healthy
     environment:
       BACKEND_INTERNAL_URL: http://backend:2344
       PORT: 3344
       TZ: ${TZ:-Africa/Casablanca}
     ports:
       - "${FRONTEND_PORT:-3344}:3344"
+    mem_limit: ${FRONTEND_MEM_LIMIT:-1g}
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -T 5 -O /dev/null http://127.0.0.1:3344/ || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    logging: *logging
 
   # Optionnel : LLM local -> docker compose --profile ollama up -d
   ollama:

@@ -21,7 +21,7 @@ Le frontend joint le backend en interne (`http://backend:2344`) : aucune IP n'es
 git clone https://github.com/kpi-developpement/Detectaud.git
 cd Detectaud
 cp .env.example .env
-nano .env        # POSTGRES_PASSWORD, NAS_PASSWORD (sans guillemets)
+nano .env        # NAS_PASSWORD (sans guillemets)
 docker compose up -d --build
 docker compose logs -f backend ai-service
 ```
