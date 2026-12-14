@@ -30,8 +30,10 @@ public interface AudioRecordingRepository extends JpaRepository<AudioRecording, 
     @Query("SELECT r.dateFolder, COUNT(r), "
             + "SUM(CASE WHEN r.fraudDetected = true THEN 1 ELSE 0 END), "
             + "SUM(CASE WHEN r.verdict = 'ERROR' THEN 1 ELSE 0 END), "
-            + "SUM(CASE WHEN r.verdict = 'NO_SPEECH' THEN 1 ELSE 0 END) "
-            + "FROM AudioRecording r GROUP BY r.dateFolder")
+            + "SUM(CASE WHEN r.verdict = 'NO_SPEECH' THEN 1 ELSE 0 END), "
+            + "SUM(CASE WHEN r.verdict = 'SUSPECT_AI' THEN 1 ELSE 0 END), "
+            + "COALESCE(SUM(r.durationSec), 0), MAX(r.analyzedAt) "
+            + "FROM AudioRecording r GROUP BY r.dateFolder ORDER BY r.dateFolder DESC")
     List<Object[]> folderStats();
 
     List<AudioRecording> findByReviewStatusIn(List<String> statuses, Sort sort);

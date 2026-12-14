@@ -122,6 +122,9 @@ export interface FolderStat {
   fraud: number;
   errors: number;
   noSpeech: number;
+  suspect: number;
+  totalDurationSec: number;
+  lastAnalyzedAt: string | null;
 }
 
 export type RecordingSort = "risk" | "recent" | "oldest" | "duration";

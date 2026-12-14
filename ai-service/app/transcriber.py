@@ -209,6 +209,13 @@ class LocalWhisperTranscriber:
         duration = round(len(audio) / TARGET_SAMPLE_RATE, 2)
         if len(audio) == 0:
             return "", 0.0, settings.DEFAULT_LANGUAGE, []
+        # Fast path: too short or almost silent -> no Whisper pass at all (ringing-only files are common)
+        if duration < settings.MIN_AUDIO_SEC:
+            return "", duration, settings.DEFAULT_LANGUAGE, []
+        import numpy as np
+
+        if float(np.sqrt(np.mean(np.square(audio)))) < settings.SILENCE_RMS:
+            return "", duration, settings.DEFAULT_LANGUAGE, []
 
         common = dict(
             language=settings.DEFAULT_LANGUAGE,

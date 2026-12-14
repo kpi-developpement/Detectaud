@@ -16,6 +16,7 @@ import { useTheme } from "@/lib/theme";
 import FadeSwap from "../animation/FadeSwap";
 import PageReveal from "../animation/PageReveal";
 import AuditView from "../audit/AuditView";
+import FoldersView from "../folders/FoldersView";
 import KeywordsView from "../keywords/KeywordsView";
 import type { TabDef, TabId } from "../layout/NavTabs";
 import ScanProgress from "../layout/ScanProgress";
@@ -117,9 +118,10 @@ export default function DetectaudApp() {
     }
   };
 
-  const openDay = (folder: string) => {
+  const openDay = (folder: string, v = "ALL") => {
     setDateFolder(folder);
-    setVerdict("ALL");
+    setVerdict(v);
+    setSelectedId(null);
     setTab("audit");
   };
 
@@ -156,6 +158,7 @@ export default function DetectaudApp() {
 
   const tabs: TabDef[] = [
     { id: "audit", label: "Surveillance", count: overview?.fraudAlertsTotal ?? 0, alert: true },
+    { id: "folders", label: "Dossiers analysés", count: folderStats.length },
     { id: "nas", label: "NAS et scans" },
     { id: "keywords", label: "Mots-clés", count: keywords.length },
     { id: "settings", label: "IA et paramètres" },
@@ -219,6 +222,7 @@ export default function DetectaudApp() {
                 scanRunning={scanning}
               />
             )}
+            {tab === "folders" && <FoldersView stats={folderStats} onOpen={openDay} onGoToNas={() => setTab("nas")} />}
             {tab === "nas" && (
               <NasView
                 uncPath={overview?.nasUncPath || DEFAULT_UNC}

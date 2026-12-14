@@ -44,7 +44,7 @@ services:
     container_name: detectaud-ai
     restart: unless-stopped
     environment:
-      WHISPER_MODEL_SIZE: ${WHISPER_MODEL_SIZE:-small}
+      WHISPER_MODEL_SIZE: ${WHISPER_MODEL_SIZE:-base}
       WHISPER_DEVICE: ${WHISPER_DEVICE:-cpu}
       WHISPER_COMPUTE_TYPE: ${WHISPER_COMPUTE_TYPE:-int8}
       WHISPER_NUM_WORKERS: ${WHISPER_NUM_WORKERS:-3}
