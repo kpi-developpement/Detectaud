@@ -1,0 +1,49 @@
+.pill {
+  display: inline-flex;
+  align-items: stretch;
+  height: 32px;
+  border-radius: var(--radius-chip);
+  border: 1px solid rgba(227, 197, 139, 0.28);
+  background: var(--gold-soft);
+  overflow: hidden;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+
+.paused {
+  border-color: var(--line-strong);
+  background: transparent;
+}
+
+.paused .term {
+  color: var(--ink-3);
+  text-decoration: line-through;
+  text-decoration-color: var(--ink-3);
+}
+
+.term {
+  padding: 0 var(--s-3);
+  font-size: var(--text-sm);
+  color: var(--gold-bright);
+}
+
+.term:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.del {
+  min-width: 30px;
+  padding: 0 var(--s-2);
+  color: var(--ink-3);
+  border-left: 1px solid var(--line);
+  font-size: var(--text-sm);
+}
+
+.del:hover {
+  color: var(--fraud);
+}
+
+.confirm {
+  background: var(--fraud);
+  color: var(--night-0) !important;
+  font-weight: 600;
+}

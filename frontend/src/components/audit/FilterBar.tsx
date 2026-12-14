@@ -1,0 +1,62 @@
+"use client";
+
+import { Select, TextInput } from "../ui/Field";
+import styles from "./FilterBar.module.css";
+
+interface Props {
+  search: string;
+  onSearch: (v: string) => void;
+  dateFolder: string;
+  onDateFolder: (v: string) => void;
+  verdict: string;
+  onVerdict: (v: string) => void;
+  dateFolders: string[];
+}
+
+export default function FilterBar({ search, onSearch, dateFolder, onDateFolder, verdict, onVerdict, dateFolders }: Props) {
+  return (
+    <section className={styles.bar} aria-label="Filtres" data-reveal>
+      <label htmlFor="search-recordings" className="visually-hidden">
+        Rechercher
+      </label>
+      <div className={styles.search}>
+        <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true" className={styles.icon}>
+          <circle cx="9" cy="9" r="6" fill="none" stroke="currentColor" strokeWidth="1.6" />
+          <path d="M13.5 13.5L17 17" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+        </svg>
+        <TextInput
+          id="search-recordings"
+          type="search"
+          className={styles.searchInput}
+          placeholder="Mot, numéro ou nom de fichier — ex. virement, WhatsApp, 0605…"
+          value={search}
+          onChange={(e) => onSearch(e.target.value)}
+        />
+      </div>
+      <label htmlFor="filter-date-folder" className="visually-hidden">
+        Dossier
+      </label>
+      <Select id="filter-date-folder" className={styles.select} value={dateFolder} onChange={(e) => onDateFolder(e.target.value)}>
+        <option value="ALL">Tous les jours</option>
+        {dateFolders.map((df) => (
+          <option key={df} value={df}>
+            {df}
+          </option>
+        ))}
+      </Select>
+      <label htmlFor="filter-verdict" className="visually-hidden">
+        Verdict
+      </label>
+      <Select id="filter-verdict" className={styles.select} value={verdict} onChange={(e) => onVerdict(e.target.value)}>
+        <option value="ALL">Tous les verdicts</option>
+        <option value="FRAUD">Toutes les alertes</option>
+        <option value="KEYWORD_ALERT">Alertes mots-clés</option>
+        <option value="SUSPECT_AI">Signalés par l&apos;IA</option>
+        <option value="CLEAN">Sans anomalie</option>
+        <option value="CONFIRMED_FRAUD">Fraudes confirmées</option>
+        <option value="FALSE_POSITIVE">Faux positifs</option>
+        <option value="PENDING_REVIEW">À qualifier</option>
+      </Select>
+    </section>
+  );
+}

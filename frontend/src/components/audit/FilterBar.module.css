@@ -1,0 +1,32 @@
+.bar {
+  display: flex;
+  gap: var(--s-3);
+  flex-wrap: wrap;
+}
+
+.search {
+  position: relative;
+  flex: 1 1 320px;
+}
+
+.icon {
+  position: absolute;
+  left: 12px;
+  top: 12px;
+  color: var(--ink-3);
+  pointer-events: none;
+}
+
+.searchInput {
+  padding-left: 36px !important;
+}
+
+.select {
+  flex: 0 1 220px;
+}
+
+@media (max-width: 640px) {
+  .select {
+    flex: 1 1 140px;
+  }
+}

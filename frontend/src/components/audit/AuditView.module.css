@@ -1,0 +1,18 @@
+.view {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+}
+
+.split {
+  display: grid;
+  grid-template-columns: minmax(340px, 0.85fr) minmax(0, 1.4fr);
+  gap: var(--s-4);
+  align-items: start;
+}
+
+@media (max-width: 1100px) {
+  .split {
+    grid-template-columns: 1fr;
+  }
+}

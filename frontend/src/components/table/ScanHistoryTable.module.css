@@ -1,0 +1,13 @@
+.fraud {
+  color: var(--fraud);
+  font-weight: 600;
+}
+
+.message {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  color: var(--ink-2);
+  max-width: 60ch;
+}

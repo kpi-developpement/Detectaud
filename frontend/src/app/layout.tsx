@@ -1,32 +1,25 @@
 import type { Metadata } from "next";
-import { Plus_Jakarta_Sans, JetBrains_Mono } from "next/font/google";
+import { Geist, Geist_Mono, Instrument_Serif } from "next/font/google";
 import "./globals.css";
 
-const plusJakarta = Plus_Jakarta_Sans({
-  variable: "--font-jakarta",
+const geist = Geist({ variable: "--font-geist", subsets: ["latin"] });
+const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"] });
+const instrument = Instrument_Serif({
+  variable: "--font-instrument",
   subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
-});
-
-const jetbrainsMono = JetBrains_Mono({
-  variable: "--font-jetbrains",
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
+  weight: "400",
+  style: ["normal", "italic"],
 });
 
 export const metadata: Metadata = {
-  title: "Detectaud — Surveillance & Audit Anti-Fraude Audio NAS | Kyntus",
+  title: "Detectaud — Audit anti-fraude des appels",
   description:
-    "Plateforme 100% locale d'audit quotidien des enregistrements audio NAS (\\\\nas.kyntus.fr\\Enregistrement), transcription française faster-whisper et détection de fraude par mots-clés et analyse contextuelle.",
+    "Audit quotidien des enregistrements du NAS Kyntus : transcription locale et détection de fraude par mots-clés et analyse contextuelle.",
 };
 
-export default function RootLayout({
-  children,
-}: Readonly<{
-  children: React.ReactNode;
-}>) {
+export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="fr" className={`${plusJakarta.variable} ${jetbrainsMono.variable}`}>
+    <html lang="fr" className={`${geist.variable} ${geistMono.variable} ${instrument.variable}`}>
       <body>{children}</body>
     </html>
   );

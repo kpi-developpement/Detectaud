@@ -26,7 +26,13 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 @Service
 public class ScanOrchestratorService {
@@ -44,6 +50,10 @@ public class ScanOrchestratorService {
 
     @Value("${detectaud.audio-cache-dir:./data/audio-cache}")
     private String audioCacheDir;
+
+    /** Audios processed at the same time (download + AI). Match WHISPER_NUM_WORKERS on the AI side. */
+    @Value("${detectaud.scan.parallelism:3}")
+    private int scanParallelism;
 
     public ScanOrchestratorService(
             SmbNasService smbNasService,
@@ -112,94 +122,182 @@ public class ScanOrchestratorService {
         return savedJob;
     }
 
+    /**
+     * Streaming, parallel scan pipeline:
+     *  - date folders are processed newest first, and analysis starts as soon as the first
+     *    folder is listed (no waiting for the whole NAS listing);
+     *  - already-analyzed files are filtered in memory from a single DB query;
+     *  - {@code scanParallelism} workers each download (on a pooled SMB session) then analyze,
+     *    so NAS transfers overlap with Whisper transcription;
+     *  - job progress is persisted at most every ~1.5 s instead of after every file.
+     */
     private void executeScanPipeline(Long jobId, boolean forceReanalyze) {
         ScanJob job = scanJobRepo.findById(jobId).orElseThrow();
-        try {
+        int parallelism = Math.max(1, scanParallelism);
+        ExecutorService workers = Executors.newFixedThreadPool(parallelism, r -> {
+            Thread t = new Thread(r, "scan-worker");
+            t.setDaemon(true);
+            return t;
+        });
+        Semaphore inFlight = new Semaphore(parallelism * 3);
+        AtomicInteger discovered = new AtomicInteger();
+        AtomicInteger skipped = new AtomicInteger();
+        AtomicInteger analyzed = new AtomicInteger();
+        AtomicInteger failed = new AtomicInteger();
+        AtomicInteger fraud = new AtomicInteger();
+        AtomicLong lastSave = new AtomicLong();
+        String sourceUsed = "?";
+
+        try (SmbNasService.ScanSession session = smbNasService.openScanSession(parallelism)) {
+            sourceUsed = session.source();
+            final String note = session.note();
             Set<String> folderFilter = resolveFolderFilter(job.getTargetDateFolder());
-            SmbNasService.NasDiscoveryResult discovery = smbNasService.discoverFiles(folderFilter);
+            Set<String> alreadyDone = forceReanalyze
+                    ? Set.of()
+                    : new HashSet<>(recordingRepo.findAnalyzedRemotePaths());
 
-            job.setSourceUsed(discovery.sourceUsed());
-            job.setTotalDiscovered(discovery.files().size());
-            job.setMessage(discovery.note() + " — " + discovery.files().size() + " fichier(s) audio trouvés.");
-            scanJobRepo.save(job);
-
-            int analyzed = 0;
-            int skipped = 0;
-            int fraudCount = 0;
-
-            for (SmbNasService.DiscoveredAudio item : discovery.files()) {
-                Optional<AudioRecording> existingOpt = recordingRepo.findByRemotePath(item.remotePath());
-                if (!forceReanalyze && existingOpt.isPresent() && !"ERROR".equals(existingOpt.get().getVerdict())) {
-                    skipped++;
-                    job.setSkippedExisting(skipped);
-                    scanJobRepo.save(job);
-                    continue;
-                }
-
-                Path cachedAudio = null;
-                try {
-                    cachedAudio = smbNasService.materializeToCache(item);
-                    JsonNode aiResult = aiClientService.analyzeAudioFile(cachedAudio);
-
-                    AudioRecording rec = existingOpt.orElseGet(AudioRecording::new);
-                    rec.setFileName(item.fileName());
-                    rec.setDateFolder(item.dateFolder());
-                    rec.setRemotePath(item.remotePath());
-                    rec.setLocalCachePath(cachedAudio.toString());
-                    rec.setSourceType(item.sourceType());
-                    rec.setFileSizeBytes(item.fileSizeBytes());
-                    rec.setFileLastModified(item.lastModified());
-                    populateRecordingFromAiJson(rec, aiResult);
-                    recordingRepo.save(rec);
-
-                    analyzed++;
-                    if (rec.isFraudDetected()) {
-                        fraudCount++;
-                    }
-                } catch (Exception fileEx) {
-                    log.error("Failed analyzing audio {}: {}", item.remotePath(), fileEx.getMessage());
-                    AudioRecording errRec = existingOpt.orElseGet(AudioRecording::new);
-                    errRec.setFileName(item.fileName());
-                    errRec.setDateFolder(item.dateFolder());
-                    errRec.setRemotePath(item.remotePath());
-                    if (cachedAudio != null) {
-                        errRec.setLocalCachePath(cachedAudio.toString());
-                    }
-                    errRec.setSourceType(item.sourceType());
-                    errRec.setFileSizeBytes(item.fileSizeBytes());
-                    errRec.setFileLastModified(item.lastModified());
-                    errRec.setVerdict("ERROR");
-                    errRec.setFraudDetected(false);
-                    errRec.setAiExplanation("Erreur lors de l'analyse audio : " + fileEx.getMessage());
-                    errRec.setAnalyzedAt(Instant.now());
-                    recordingRepo.save(errRec);
-                }
-
-                job.setNewlyAnalyzed(analyzed);
-                job.setFraudFound(fraudCount);
-                job.setMessage(String.format(
-                        "%s — %d/%d nouveaux audios analysés (%d déjà traités, %d alerte(s) fraude).",
-                        discovery.note(), analyzed, discovery.files().size() - skipped, skipped, fraudCount
-                ));
+            List<String> folders = session.folders().stream()
+                    .filter(f -> folderFilter.isEmpty() || folderFilter.contains(f))
+                    .toList();
+            synchronized (job) {
+                job.setSourceUsed(sourceUsed);
+                job.setMessage(note + " — " + folders.size() + " dossier(s) à parcourir, " + parallelism + " worker(s).");
                 scanJobRepo.save(job);
             }
+            log.info("Scan #{} : {} dossier(s), {} worker(s), {} audio(s) déjà analysés en base.",
+                    jobId, folders.size(), parallelism, alreadyDone.size());
 
-            job.setStatus("COMPLETED");
-            job.setFinishedAt(Instant.now());
-            job.setMessage(String.format(
-                    "Scan terminé (%s) : %d analysé(s), %d ignoré(s) (déjà scannés), %d alerte(s) fraude détectée(s).",
-                    discovery.sourceUsed(), analyzed, skipped, fraudCount
-            ));
-            scanJobRepo.save(job);
+            Runnable progress = () -> {
+                long now = System.currentTimeMillis();
+                long prev = lastSave.get();
+                if (now - prev < 1500 || !lastSave.compareAndSet(prev, now)) return;
+                synchronized (job) {
+                    job.setTotalDiscovered(discovered.get());
+                    job.setSkippedExisting(skipped.get());
+                    job.setNewlyAnalyzed(analyzed.get());
+                    job.setFraudFound(fraud.get());
+                    int todo = discovered.get() - skipped.get();
+                    job.setMessage(String.format("%s — %d/%d nouveaux audios analysés (%d déjà traités, %d erreur(s), %d alerte(s) fraude).",
+                            note, analyzed.get(), todo, skipped.get(), failed.get(), fraud.get()));
+                    scanJobRepo.save(job);
+                }
+            };
+
+            List<List<SmbNasService.DiscoveredAudio>> batches = new ArrayList<>();
+            if (folderFilter.isEmpty() && !session.rootFiles().isEmpty()) batches.add(session.rootFiles());
+
+            Iterator<String> folderIt = folders.iterator();
+            while (true) {
+                List<SmbNasService.DiscoveredAudio> batch;
+                if (!batches.isEmpty()) {
+                    batch = batches.remove(0);
+                } else if (folderIt.hasNext()) {
+                    String folder = folderIt.next();
+                    try {
+                        batch = session.listFolder(folder);
+                    } catch (Exception folderEx) {
+                        log.warn("Scan #{} : dossier {} ignoré ({})", jobId, folder, folderEx.getMessage());
+                        continue;
+                    }
+                } else {
+                    break;
+                }
+                // Most recent calls first inside a folder too
+                batch = new ArrayList<>(batch);
+                batch.sort(Comparator.comparing(SmbNasService.DiscoveredAudio::fileName).reversed());
+
+                for (SmbNasService.DiscoveredAudio item : batch) {
+                    discovered.incrementAndGet();
+                    if (alreadyDone.contains(item.remotePath())) {
+                        skipped.incrementAndGet();
+                        continue;
+                    }
+                    inFlight.acquire();
+                    workers.submit(() -> {
+                        try {
+                            if (processOne(session, item)) fraud.incrementAndGet();
+                            analyzed.incrementAndGet();
+                        } catch (Exception ex) {
+                            failed.incrementAndGet();
+                        } finally {
+                            inFlight.release();
+                            progress.run();
+                        }
+                    });
+                }
+                progress.run();
+            }
+
+            workers.shutdown();
+            workers.awaitTermination(7, TimeUnit.DAYS);
+
+            synchronized (job) {
+                job.setTotalDiscovered(discovered.get());
+                job.setSkippedExisting(skipped.get());
+                job.setNewlyAnalyzed(analyzed.get());
+                job.setFraudFound(fraud.get());
+                job.setStatus("COMPLETED");
+                job.setFinishedAt(Instant.now());
+                job.setMessage(String.format(
+                        "Scan terminé (%s) : %d analysé(s), %d ignoré(s) (déjà scannés), %d erreur(s), %d alerte(s) fraude détectée(s).",
+                        sourceUsed, analyzed.get(), skipped.get(), failed.get(), fraud.get()));
+                scanJobRepo.save(job);
+            }
         } catch (Exception ex) {
             log.error("Scan job #{} failed: {}", jobId, ex.getMessage());
-            job.setStatus("FAILED");
-            job.setFinishedAt(Instant.now());
-            job.setMessage("Échec du scan : " + ex.getMessage());
-            scanJobRepo.save(job);
+            workers.shutdownNow();
+            synchronized (job) {
+                job.setTotalDiscovered(discovered.get());
+                job.setNewlyAnalyzed(analyzed.get());
+                job.setFraudFound(fraud.get());
+                job.setStatus("FAILED");
+                job.setFinishedAt(Instant.now());
+                job.setMessage("Échec du scan : " + ex.getMessage());
+                scanJobRepo.save(job);
+            }
         } finally {
             scanInProgress.set(false);
         }
+    }
+
+    /** Downloads, analyzes and stores one audio. Returns true when fraud was detected. */
+    private boolean processOne(SmbNasService.ScanSession session, SmbNasService.DiscoveredAudio item) throws Exception {
+        Optional<AudioRecording> existingOpt = recordingRepo.findByRemotePath(item.remotePath());
+        Path cachedAudio = null;
+        try {
+            cachedAudio = session.download(item);
+            JsonNode aiResult = aiClientService.analyzeAudioFile(cachedAudio);
+
+            AudioRecording rec = existingOpt.orElseGet(AudioRecording::new);
+            fillFileInfo(rec, item, cachedAudio);
+            populateRecordingFromAiJson(rec, aiResult);
+            recordingRepo.save(rec);
+            return rec.isFraudDetected();
+        } catch (Exception fileEx) {
+            log.error("Failed analyzing audio {}: {}", item.remotePath(), fileEx.getMessage());
+            AudioRecording errRec = existingOpt.orElseGet(AudioRecording::new);
+            fillFileInfo(errRec, item, cachedAudio);
+            errRec.setVerdict("ERROR");
+            errRec.setFraudDetected(false);
+            errRec.setAiExplanation("Erreur lors de l'analyse audio : " + fileEx.getMessage());
+            errRec.setAnalyzedAt(Instant.now());
+            try {
+                recordingRepo.save(errRec);
+            } catch (Exception saveEx) {
+                log.warn("Could not persist error state for {}: {}", item.remotePath(), saveEx.getMessage());
+            }
+            throw fileEx;
+        }
+    }
+
+    private static void fillFileInfo(AudioRecording rec, SmbNasService.DiscoveredAudio item, Path cachedAudio) {
+        rec.setFileName(item.fileName());
+        rec.setDateFolder(item.dateFolder());
+        rec.setRemotePath(item.remotePath());
+        if (cachedAudio != null) rec.setLocalCachePath(cachedAudio.toString());
+        rec.setSourceType(item.sourceType());
+        rec.setFileSizeBytes(item.fileSizeBytes());
+        rec.setFileLastModified(item.lastModified());
     }
 
     public AudioRecording analyzeUploadedAudio(MultipartFile file, String dateFolder) throws Exception {

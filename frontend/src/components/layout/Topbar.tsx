@@ -1,0 +1,40 @@
+"use client";
+
+import type { ReactNode } from "react";
+import NavTabs, { type TabDef, type TabId } from "./NavTabs";
+import styles from "./Topbar.module.css";
+
+interface Props {
+  uncPath: string;
+  scheduleLabel: string;
+  tabs: TabDef[];
+  activeTab: TabId;
+  onTabChange: (id: TabId) => void;
+  actions: ReactNode;
+}
+
+export default function Topbar({ uncPath, scheduleLabel, tabs, activeTab, onTabChange, actions }: Props) {
+  return (
+    <header className={styles.topbar} data-reveal>
+      <div className={styles.row}>
+        <div className={styles.brand}>
+          <span className={styles.mark} aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="18" height="18">
+              <path d="M3 12h2l2-6 3 12 3-9 2 6 2-3h4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </span>
+          <div className={styles.brandText}>
+            <span className={styles.wordmark}>Detectaud</span>
+            <span className={styles.meta}>
+              <span className="mono">{uncPath}</span>
+              <span className={styles.sep} aria-hidden="true" />
+              {scheduleLabel}
+            </span>
+          </div>
+        </div>
+        <div className={styles.actions}>{actions}</div>
+      </div>
+      <NavTabs tabs={tabs} active={activeTab} onChange={onTabChange} />
+    </header>
+  );
+}

@@ -171,34 +171,186 @@ public class SmbNasService {
     }
 
     public Path materializeToCache(DiscoveredAudio item) throws IOException {
+        Path target = cacheTarget(item);
+        if (isCached(target, item)) return target;
+        if ("NAS_SMB".equals(item.sourceType())) {
+            try (SmbHandle h = openShare(getSettings())) {
+                copyFromShare(h.share, item, target);
+            }
+        } else {
+            Files.copy(item.localSourcePath(), target, StandardCopyOption.REPLACE_EXISTING);
+        }
+        return target;
+    }
+
+    private Path cacheTarget(DiscoveredAudio item) throws IOException {
         Path cacheRoot = Paths.get(audioCacheDir).toAbsolutePath().normalize();
         Path folderDir = cacheRoot.resolve(sanitizeSegment(item.dateFolder()));
         Files.createDirectories(folderDir);
-        Path target = folderDir.resolve(sanitizeSegment(item.fileName()));
+        return folderDir.resolve(sanitizeSegment(item.fileName()));
+    }
 
-        if (Files.isRegularFile(target) && Files.size(target) > 0 && Files.size(target) == item.fileSizeBytes()) {
-            return target;
+    private static boolean isCached(Path target, DiscoveredAudio item) throws IOException {
+        return Files.isRegularFile(target) && Files.size(target) > 0 && Files.size(target) == item.fileSizeBytes();
+    }
+
+    private static void copyFromShare(DiskShare share, DiscoveredAudio item, Path target) throws IOException {
+        Path tmp = target.resolveSibling(target.getFileName() + ".part");
+        try (com.hierynomus.smbj.share.File remoteFile = share.openFile(
+                item.smbInternalPath(),
+                EnumSet.of(AccessMask.GENERIC_READ),
+                null,
+                SMB2ShareAccess.ALL,
+                SMB2CreateDisposition.FILE_OPEN,
+                null);
+             InputStream is = remoteFile.getInputStream()) {
+            Files.copy(is, tmp, StandardCopyOption.REPLACE_EXISTING);
+        }
+        Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
+    }
+
+    /**
+     * Long-lived access to the NAS for one scan: lists date folders once, then lists folders
+     * and downloads files on a small pool of SMB sessions (one per worker thread) instead of
+     * opening a brand-new connection for every single audio file.
+     */
+    public final class ScanSession implements AutoCloseable {
+        private final NasSettingsEntity s;
+        private final String source;
+        private final String note;
+        private final List<String> folders;
+        private final List<DiscoveredAudio> rootFiles;
+        private final int maxHandles;
+        private final java.util.concurrent.BlockingQueue<SmbHandle> idle = new java.util.concurrent.LinkedBlockingQueue<>();
+        private final List<SmbHandle> created = Collections.synchronizedList(new ArrayList<>());
+
+        private ScanSession(NasSettingsEntity s, String source, String note, List<String> folders,
+                            List<DiscoveredAudio> rootFiles, SmbHandle first, int maxHandles) {
+            this.s = s; this.source = source; this.note = note; this.folders = folders;
+            this.rootFiles = rootFiles; this.maxHandles = Math.max(1, maxHandles);
+            if (first != null) { created.add(first); idle.add(first); }
         }
 
-        if ("NAS_SMB".equals(item.sourceType())) {
-            NasSettingsEntity s = getSettings();
-            try (SmbHandle h = openShare(s);
-                 com.hierynomus.smbj.share.File remoteFile = h.share.openFile(
-                         item.smbInternalPath(),
-                         EnumSet.of(AccessMask.GENERIC_READ),
-                         null,
-                         SMB2ShareAccess.ALL,
-                         SMB2CreateDisposition.FILE_OPEN,
-                         null
-                 );
-                 InputStream is = remoteFile.getInputStream()) {
-                Files.copy(is, target, StandardCopyOption.REPLACE_EXISTING);
+        public String source() { return source; }
+        public String note() { return note; }
+        /** Date folders, newest first. */
+        public List<String> folders() { return folders; }
+        public List<DiscoveredAudio> rootFiles() { return rootFiles; }
+
+        public List<DiscoveredAudio> listFolder(String folder) throws IOException {
+            if (!"NAS_SMB".equals(source)) {
+                return discoverLocalAudioFiles(s, Set.of(folder));
             }
-            return target;
-        } else {
-            Files.copy(item.localSourcePath(), target, StandardCopyOption.REPLACE_EXISTING);
-            return target;
+            SmbHandle h = borrow();
+            boolean ok = false;
+            try {
+                String base = normalizeSmbPath(s.getBasePath());
+                String path = base.isEmpty() ? folder : base + "\\" + folder;
+                List<DiscoveredAudio> out = new ArrayList<>();
+                collectSmbFilesRecursive(h.share, s, folder, path, out, 0);
+                ok = true;
+                return out;
+            } catch (RuntimeException ex) {
+                throw new IOException("Listing SMB du dossier '" + folder + "' échoué : " + describe(ex), ex);
+            } finally {
+                giveBack(h, ok);
+            }
         }
+
+        public Path download(DiscoveredAudio item) throws IOException {
+            Path target = cacheTarget(item);
+            if (isCached(target, item)) return target;
+            if (!"NAS_SMB".equals(item.sourceType())) {
+                Files.copy(item.localSourcePath(), target, StandardCopyOption.REPLACE_EXISTING);
+                return target;
+            }
+            SmbHandle h = borrow();
+            boolean ok = false;
+            try {
+                copyFromShare(h.share, item, target);
+                ok = true;
+                return target;
+            } catch (RuntimeException ex) {
+                throw new IOException("Téléchargement SMB échoué : " + describe(ex), ex);
+            } finally {
+                giveBack(h, ok);
+            }
+        }
+
+        private SmbHandle borrow() throws IOException {
+            SmbHandle h = idle.poll();
+            if (h != null) return h;
+            synchronized (created) {
+                if (created.size() < maxHandles) {
+                    SmbHandle fresh = openShare(s);
+                    created.add(fresh);
+                    return fresh;
+                }
+            }
+            try {
+                return idle.take();
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                throw new IOException("Scan interrompu", ie);
+            }
+        }
+
+        /** A handle that failed at transport level is dropped; the next borrow opens a fresh one. */
+        private void giveBack(SmbHandle h, boolean healthy) {
+            boolean alive = healthy || (h.connection != null && h.connection.isConnected());
+            if (alive) {
+                idle.add(h);
+            } else {
+                created.remove(h);
+                h.close();
+            }
+        }
+
+        @Override
+        public void close() {
+            synchronized (created) {
+                for (SmbHandle h : created) h.close();
+                created.clear();
+            }
+            idle.clear();
+        }
+    }
+
+    public ScanSession openScanSession(int parallelism) throws IOException {
+        NasSettingsEntity s = getSettings();
+        if ("SMB".equalsIgnoreCase(s.getMode())) {
+            try {
+                SmbHandle first = openShare(s);
+                String base = normalizeSmbPath(s.getBasePath());
+                List<String> folders = new ArrayList<>();
+                List<DiscoveredAudio> rootFiles = new ArrayList<>();
+                for (FileIdBothDirectoryInformation e : first.baseListing) {
+                    String name = e.getFileName();
+                    if (".".equals(name) || "..".equals(name)) continue;
+                    if (EnumWithValue.EnumUtils.isSet(e.getFileAttributes(), FileAttributes.FILE_ATTRIBUTE_DIRECTORY)) {
+                        folders.add(name);
+                    } else if (isAudioFile(name)) {
+                        String entryPath = base.isEmpty() ? name : base + "\\" + name;
+                        Instant mtime = e.getChangeTime() != null ? e.getChangeTime().toInstant() : Instant.now();
+                        rootFiles.add(new DiscoveredAudio(name, "ROOT",
+                                String.format("smb://%s/%s/%s", s.getHost(), s.getShareName(), entryPath.replace('\\', '/')),
+                                "NAS_SMB", e.getEndOfFile(), mtime, entryPath, null));
+                    }
+                }
+                folders.sort(Comparator.reverseOrder());
+                return new ScanSession(s, "NAS_SMB", "Scan SMB direct sur \\\\" + s.getHost() + "\\" + s.getShareName()
+                        + " (" + first.strategy + ")", folders, rootFiles, first, parallelism);
+            } catch (IOException ex) {
+                log.warn("SMB scan session failed on {}: {}", s.getHost(), ex.getMessage());
+                if (!s.isAutoFallbackLocal()) {
+                    throw new IOException("Connexion SMB impossible vers \\\\" + s.getHost() + "\\" + s.getShareName() + " : " + ex.getMessage(), ex);
+                }
+                return new ScanSession(s, "LOCAL_MIRROR", "NAS SMB injoignable (" + ex.getMessage() + ") — scan exécuté sur le miroir local",
+                        listLocalDateFolders(s), List.of(), null, parallelism);
+            }
+        }
+        return new ScanSession(s, "LOCAL_MIRROR", "Scan exécuté sur le dossier local configuré",
+                listLocalDateFolders(s), List.of(), null, parallelism);
     }
 
     private List<String> listSmbDateFolders(NasSettingsEntity s) throws IOException {

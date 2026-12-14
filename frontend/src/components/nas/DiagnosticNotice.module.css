@@ -1,0 +1,51 @@
+.notice {
+  display: flex;
+  gap: var(--s-3);
+  padding: var(--s-4);
+  border-radius: 14px;
+  border: 1px solid;
+}
+
+.ok {
+  border-color: var(--clean-line);
+  background: var(--clean-soft);
+}
+
+.ko {
+  border-color: var(--fraud-line);
+  background: var(--fraud-soft);
+}
+
+.icon {
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: var(--text-sm);
+  font-weight: 700;
+}
+
+.ok .icon {
+  background: var(--clean);
+  color: var(--night-0);
+}
+
+.ko .icon {
+  background: var(--fraud);
+  color: var(--night-0);
+}
+
+.message {
+  font-size: var(--text-md);
+}
+
+.detail {
+  margin-top: var(--s-2);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--ink-2);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
