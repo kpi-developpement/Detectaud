@@ -1,14 +1,14 @@
 # Project: Detectaud
-_llm_extractor v3.0 · 2026-12-14 13:38 · 25 files · ~12,017 tokens_
+_llm_extractor v3.0 · 2026-12-14 14:40 · 27 files · ~13,760 tokens_
 
 > **How to read:** comments and import/using/package lines are stripped; files marked `[sig]` show signatures only: `{ … }` / `...` = body omitted; `[omitted]` = exists in the project but left out (token budget); `***` = redacted secret.
 
 ## Overview
-**Stack:** FastAPI, Python, Next.js 16, React 19, TypeScript
-**Files:** java 17, py 9, tsx 6, md 4, ts 4, yaml 3, dockerfile 3, text 2, xml 2, json 2, css 2, bash 1, js 1
+**Stack:** FastAPI, Python, Next.js 16, React 19, Three.js, R3F, TypeScript, Framer Motion, GSAP
+**Files:** tsx 31, css 26, java 17, py 9, ts 7, md 5, yaml 3, dockerfile 3, text 2, xml 2, json 2, bash 1, js 1
 **Manifests:**
 - `ai-service/requirements.txt` — deps: fastapi, uvicorn, python-multipart, python-dotenv, pydantic, numpy, av, ctranslate2, faster-whisper, httpx
-- `frontend/package.json` — scripts: dev=`next dev` | build=`next build` | start=`next start` | lint=`eslint` · deps: next@16.5.1, react@19.3.1, react-dom@19.3.1 · devDeps: @types/node, @types/react, @types/react-dom, eslint, eslint-config-next, typescript
+- `frontend/package.json` — scripts: dev=`next dev` | build=`next build` | start=`next start` | lint=`eslint` · deps: @react-three/fiber@9.8.2, framer-motion@15.0.2, gsap@3.15.1, next@16.5.1, react@19.3.1, react-dom@19.3.1, three@0.187.0 · devDeps: @types/node, @types/react, @types/react-dom, @types/three, eslint, eslint-config-next, typescript
 
 ### API endpoints
 - **DashboardAndScanController**: GET /api/overview (getOverview) · GET /api/scans (listScans) · POST /api/scans/trigger (triggerScan) · GET /api/nas/settings (getNasSettings) · PUT /api/nas/settings (updateNasSettings) · POST /api/nas/test (testNasConnection) · GET /api/nas/folders (listNasFolders) · GET /api/ai/status (getAiStatus)
@@ -31,11 +31,11 @@ Detectaud/
     app/
       __init__.py
       config.py
+      keyword_engine.py [sig]
       main.py [sig]
       schemas.py
       semantic_fraud.py [sig]
       transcriber.py [sig]
-      keyword_engine.py [omitted]
     training/
       train_camembert_fraud.py [sig]
     Dockerfile
@@ -70,11 +70,21 @@ Detectaud/
         api/[...path]/
           route.ts [sig]
         layout.tsx
-        page.tsx [sig]
+        page.tsx
         globals.css [omitted]
-        page.module.css [omitted]
-      components/ (4 files omitted)
-      lib/ (2 files omitted)
+      components/
+        animation/ (5 files omitted)
+        app/ (2 files omitted)
+        audit/ (12 files omitted)
+        background/ (3 files omitted)
+        keywords/ (4 files omitted)
+        layout/ (8 files omitted)
+        nas/ (6 files omitted)
+        settings/ (2 files omitted)
+        table/ (4 files omitted)
+        ui/ (10 files omitted)
+        README.md
+      lib/ (3 files omitted)
     README.md
     … +6 files omitted
   scripts/ (1 files omitted)
@@ -226,6 +236,11 @@ class Settings:
     WHISPER_DOWNLOAD_ROOT: str = _resolve_dir(os.getenv("WHISPER_DOWNLOAD_ROOT", "models/whisper"))
     DEFAULT_LANGUAGE: str = os.getenv("DEFAULT_LANGUAGE", "fr")
 
+    WHISPER_NUM_WORKERS: int = max(1, int(os.getenv("WHISPER_NUM_WORKERS", "3")))
+    WHISPER_CPU_THREADS: int = int(os.getenv("WHISPER_CPU_THREADS", "0"))
+    WHISPER_BEAM_SIZE: int = max(1, int(os.getenv("WHISPER_BEAM_SIZE", "2")))
+    WHISPER_BATCH_SIZE: int = int(os.getenv("WHISPER_BATCH_SIZE", "8"))
+
     CUSTOM_CAMEMBERT_MODEL_DIR: str = _resolve_dir(
         os.getenv("CUSTOM_CAMEMBERT_MODEL_DIR", "models/kyntus-fraud-camembert")
     )
@@ -234,6 +249,154 @@ class Settings:
     LOCAL_OLLAMA_MODEL: str = os.getenv("LOCAL_OLLAMA_MODEL", "qwen2.5:3b").strip()
 
 settings = Settings()
+```
+
+### ai-service/app/keyword_engine.py · signatures only
+```py
+import re
+import unicodedata
+from typing import Dict, List, Optional, Tuple
+
+from .schemas import KeywordInput, KeywordMatchOut, TranscriptSegment
+
+DEFAULT_LISTE_1: List[str] = [
+    "Virement",
+    "Argent",
+    "Cash",
+    "Commission",
+    "Pourboire",
+    "RIB",
+    "Contrepartie",
+    "Cadeau",
+    "Arrange",
+    "Arrangement",
+    "Dépanne",
+    "Faveur",
+    "Geste",
+    "Deal",
+    "Discret",
+    "Secret",
+    "Efface",
+    "Supprime",
+    "WhatsApp",
+    "Perso",
+    "Privé",
+    "Régale",
+    "Réserve",
+    "Facturation",
+    "Facebook",
+    "Tinder",
+]
+
+DEFAULT_LISTE_2: List[str] = [
+    "Dédommager",
+    "Compenser",
+    "Rétribuer",
+    "Récompenser",
+    "Liquide",
+    "Recharge",
+    "Ascenseur",
+    "Gagnant",
+    "Négocier",
+    "Motiver",
+    "Soigner",
+    "Convenu",
+    "Promis",
+    "Habitué",
+    "Raccroche",
+    "Ailleurs",
+    "Tracé",
+    "Masqué",
+    "Couvrir",
+    "Balancer",
+    "Coincer",
+    "Virer",
+    "Préviens",
+    "Privilégie",
+    "Exclusivité",
+    "Indicatif",
+    "Bip",
+    "Pseudo",
+    "Antidater",
+    "Falsifier",
+    "Simuler",
+    "Réutiliser",
+    "Photo",
+    "Profil",
+]
+
+def strip_accents(text: str) -> str:
+    ...
+
+FRENCH_INFLECTION_PREFIXES: Dict[str, Tuple[str, ...]] = {
+    "arrange": ("arrang",),
+    "arrangement": ("arrangement",),
+    "depanne": ("depann",),
+    "efface": ("effac",),
+    "supprime": ("supprim",),
+    "regale": ("regal",),
+    "dedommager": ("dedommag",),
+    "compenser": ("compens",),
+    "retribuer": ("retribu",),
+    "recompenser": ("recompens",),
+    "negocier": ("negoci",),
+    "motiver": ("motiv",),
+    "soigner": ("soign",),
+    "raccroche": ("raccroch",),
+    "couvrir": ("couvr", "couvert"),
+    "balancer": ("balanc",),
+    "coincer": ("coinc",),
+    "previens": ("preven", "previen", "prevenu"),
+    "privilegie": ("privilegi",),
+    "antidater": ("antidat",),
+    "falsifier": ("falsifi",),
+    "simuler": ("simul",),
+    "reutiliser": ("reutilis",),
+    "discret": ("discret", "discretement"),
+    "secret": ("secret", "secretement"),
+    "prive": ("prive", "privee", "prives", "privees"),
+    "virement": ("virement", "virements"),
+    "cadeau": ("cadeau", "cadeaux"),
+    "commission": ("commission", "commissions"),
+    "pourboire": ("pourboire", "pourboires"),
+    "contrepartie": ("contrepartie", "contreparties"),
+    "faveur": ("faveur", "faveurs"),
+    "geste": ("geste", "gestes"),
+    "deal": ("deal", "deals"),
+    "liquide": ("liquide", "liquides"),
+    "recharge": ("recharge", "recharges", "recharger"),
+    "gagnant": ("gagnant", "gagnants", "gagnante"),
+    "convenu": ("convenu", "convenue", "convenus"),
+    "promis": ("promis", "promise", "promet", "promettre"),
+    "habitue": ("habitue", "habitues", "habituee"),
+    "trace": ("trace", "tracee", "traces", "tracer"),
+    "masque": ("masque", "masquee", "masques", "masquer"),
+    "virer": ("virer", "vire", "vires", "virees", "virons", "virez"),
+    "exclusivite": ("exclusivite", "exclusivites"),
+    "indicatif": ("indicatif", "indicatifs"),
+    "bip": ("bip", "biper", "bipe"),
+    "pseudo": ("pseudo", "pseudos"),
+    "photo": ("photo", "photos"),
+    "profil": ("profil", "profils"),
+    "facturation": ("facturation", "facturations"),
+    "reserve": ("reserve", "reserves", "reserver"),
+}
+
+WORD_TOKEN_RE = re.compile(r"[A-Za-zÀ-ÖØ-öø-ÿ0-9_]+", re.UNICODE)
+
+def get_default_keywords() -> List[KeywordInput]:
+    ...
+
+def _token_matches_keyword(norm_token: str, norm_kw: str) -> Optional[str]:
+    """Returns 'EXACT' for direct normalized token match, 'INFLECTION' for safe French plural/conjugation match,"""
+    ...
+
+def scan_keywords_in_segments(
+    transcript: str,
+    segments: Optional[List[TranscriptSegment]] = None,
+    keywords: Optional[List[KeywordInput]] = None,
+) -> List[KeywordMatchOut]:
+    ...
 ```
 
 ### ai-service/app/main.py · signatures only
@@ -246,6 +409,7 @@ from typing import List, Optional
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.concurrency import run_in_threadpool
 
 from .config import settings
 from .keyword_engine import get_default_keywords, scan_keywords_in_segments
@@ -1206,6 +1370,9 @@ public class ScanOrchestratorService {
     @Value("${detectaud.audio-cache-dir:./data/audio-cache}")
     private String audioCacheDir;
 
+    @Value("${detectaud.scan.parallelism:3}")
+    private int scanParallelism;
+
     public ScanOrchestratorService(
             SmbNasService smbNasService,
             AiClientService aiClientService,
@@ -1221,6 +1388,10 @@ public class ScanOrchestratorService {
     public ScanJob startScanJob(String triggerType, String targetDateFolder, boolean forceReanalyze) { … }
 
     private void executeScanPipeline(Long jobId, boolean forceReanalyze) { … }
+
+    private boolean processOne(SmbNasService.ScanSession session, SmbNasService.DiscoveredAudio item) throws Exception { … }
+
+    private static void fillFileInfo(AudioRecording rec, SmbNasService.DiscoveredAudio item, Path cachedAudio) { … }
 
     public AudioRecording analyzeUploadedAudio(MultipartFile file, String dateFolder) throws Exception { … }
 
@@ -1277,65 +1448,40 @@ Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/bui
 ### frontend/src/app/layout.tsx
 ```tsx
 import type { Metadata } from "next";
-import { Plus_Jakarta_Sans, JetBrains_Mono } from "next/font/google";
+import { Geist, Geist_Mono, Instrument_Serif } from "next/font/google";
 import "./globals.css";
 
-const plusJakarta = Plus_Jakarta_Sans({
-  variable: "--font-jakarta",
+const geist = Geist({ variable: "--font-geist", subsets: ["latin"] });
+const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"] });
+const instrument = Instrument_Serif({
+  variable: "--font-instrument",
   subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
-});
-
-const jetbrainsMono = JetBrains_Mono({
-  variable: "--font-jetbrains",
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
+  weight: "400",
+  style: ["normal", "italic"],
 });
 
 export const metadata: Metadata = {
-  title: "Detectaud — Surveillance & Audit Anti-Fraude Audio NAS | Kyntus",
+  title: "Detectaud — Audit anti-fraude des appels",
   description:
-    "Plateforme 100% locale d'audit quotidien des enregistrements audio NAS (\\\\nas.kyntus.fr\\Enregistrement), transcription française faster-whisper et détection de fraude par mots-clés et analyse contextuelle.",
+    "Audit quotidien des enregistrements du NAS Kyntus : transcription locale et détection de fraude par mots-clés et analyse contextuelle.",
 };
 
-export default function RootLayout({
-  children,
-}: Readonly<{
-  children: React.ReactNode;
-}>) {
+export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="fr" className={`${plusJakarta.variable} ${jetbrainsMono.variable}`}>
+    <html lang="fr" className={`${geist.variable} ${geistMono.variable} ${instrument.variable}`}>
       <body>{children}</body>
     </html>
   );
 }
 ```
 
-### frontend/src/app/page.tsx · signatures only
+### frontend/src/app/page.tsx
 ```tsx
-"use client";
+import DetectaudApp from "@/components/app/DetectaudApp";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
-import {
-  AudioRecording,
-  KeywordRule,
-  OverviewStats,
-} from "@/lib/types";
-import {
-  fetchKeywords,
-  fetchOverview,
-  fetchRecordings,
-  triggerNasScan,
-  uploadAudioForAnalysis,
-} from "@/lib/api";
-import ForensicInspector from "@/components/ForensicInspector";
-import KeywordsView from "@/components/KeywordsView";
-import NasAndScansView from "@/components/NasAndScansView";
-import LocalAiAndSettingsView from "@/components/LocalAiAndSettingsView";
-
-type TabId = "audit" | "nas" | "keywords" | "settings";
-
-export default function DetectaudHomePage() { … }
+export default function Page() {
+  return <DetectaudApp />;
+}
 ```
 
 ### frontend/src/app/api/[...path]/route.ts · signatures only
@@ -1367,5 +1513,29 @@ export const PUT = proxyToBackend;
 export const PATCH = proxyToBackend;
 export const DELETE = proxyToBackend;
 ```
+
+### frontend/src/components/README.md
+```md
+# Composants Detectaud
+
+Chaque composant vit dans son propre fichier, avec son style à côté (`*.module.css`).
+Les couleurs, rayons, espacements et polices sont des variables dans `src/app/globals.css`.
+
+| Dossier | Rôle | Fichiers |
+|---|---|---|
+| `background/` | Fond interactif three.js (champ d'ondes sonores, suit la souris, s'agite pendant un scan) | `InteractiveBackground.tsx` (canvas), `WaveField.tsx` (géométrie + shaders GLSL) |
+| `animation/` | Animations réutilisables | `PageReveal.tsx` (entrée GSAP au chargement), `CountUp.tsx` (compteurs GSAP), `FadeSwap.tsx` (transition Framer Motion), `motionTokens.ts`, `useReducedMotion.ts` |
+| `layout/` | Cadre de l'app | `Topbar.tsx`, `NavTabs.tsx` (soulignement animé), `ScanProgress.tsx` (barre de scan, débit, temps restant), `Toast.tsx` |
+| `ui/` | Briques de base | `Button.tsx`, `Badge.tsx`, `Panel.tsx`, `Field.tsx` (input, select, textarea), `EmptyState.tsx` |
+| `table/` | Tableaux | `DataTable.tsx` (générique), `ScanHistoryTable.tsx` |
+| `audit/` | Onglet Surveillance | `AuditView.tsx`, `MetricStrip.tsx`, `FilterBar.tsx`, `RecordingList.tsx`, `ForensicInspector.tsx`, `AudioTimeline.tsx` (lecteur avec repères) |
+| `nas/` | Onglet NAS et scans | `NasView.tsx`, `FolderCalendar.tsx` (dossiers par mois), `DiagnosticNotice.tsx` |
+| `keywords/` | Onglet Mots-clés | `KeywordsView.tsx`, `KeywordPill.tsx` |
+| `settings/` | Onglet IA et paramètres | `SettingsView.tsx` |
+| `app/` | Assemblage et état global | `DetectaudApp.tsx` |
+
+Bibliothèques : `three` + `@react-three/fiber` (fond), `gsap` (entrée et compteurs), `framer-motion` (transitions et indicateurs).
+Toutes les animations respectent `prefers-reduced-motion`.
+```
 ## Not included
-- omitted (budget): 31 files — see `[omitted]` in Structure
+- omitted (budget): 82 files — see `[omitted]` in Structure
