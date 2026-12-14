@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
 
@@ -69,9 +69,15 @@ const fragmentShader = /* glsl */ `
 interface Props {
   energy: number;
   reducedMotion: boolean;
+  theme?: "dark" | "light";
 }
 
-export default function WaveField({ energy, reducedMotion }: Props) {
+const PALETTE = {
+  dark: { a: "#e3c58b", b: "#6f5cff" },
+  light: { a: "#1d4ed8", b: "#38bdf8" },
+};
+
+export default function WaveField({ energy, reducedMotion, theme = "dark" }: Props) {
   const material = useRef<THREE.ShaderMaterial>(null);
   const pointerTarget = useRef(new THREE.Vector2(0, 0));
   const pointerStrength = useRef(0);
@@ -110,6 +116,11 @@ export default function WaveField({ energy, reducedMotion }: Props) {
     []
   );
 
+  useEffect(() => {
+    uniforms.uGold.value.set(PALETTE[theme].a);
+    uniforms.uViolet.value.set(PALETTE[theme].b);
+  }, [theme, uniforms]);
+
   useFrame((state, delta) => {
     const m = material.current;
     if (!m) return;
@@ -136,7 +147,8 @@ export default function WaveField({ energy, reducedMotion }: Props) {
         uniforms={uniforms}
         transparent
         depthWrite={false}
-        blending={THREE.AdditiveBlending}
+        // Additive light vanishes on a white page: blend normally in the light theme
+        blending={theme === "light" ? THREE.NormalBlending : THREE.AdditiveBlending}
       />
     </points>
   );

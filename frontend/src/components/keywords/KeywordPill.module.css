@@ -3,7 +3,7 @@
   align-items: stretch;
   height: 32px;
   border-radius: var(--radius-chip);
-  border: 1px solid rgba(227, 197, 139, 0.28);
+  border: 1px solid rgba(var(--gold-rgb), 0.28);
   background: var(--gold-soft);
   overflow: hidden;
   transition: opacity var(--dur-fast) var(--ease-out);
@@ -27,7 +27,7 @@
 }
 
 .term:hover {
-  background: rgba(255, 255, 255, 0.05);
+  background: rgba(var(--fill-rgb), 0.05);
 }
 
 .del {

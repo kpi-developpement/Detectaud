@@ -1,8 +1,8 @@
 "use client";
 
 import { motion } from "framer-motion";
-import type { AudioRecording } from "@/lib/types";
-import { keywordList, parseCallName, verdictLabel, verdictTone } from "@/lib/format";
+import type { AudioRecording, KeywordMatch, SemanticSignal } from "@/lib/types";
+import { keywordList, parseCallName, safeJsonParse, verdictLabel, verdictTone } from "@/lib/format";
 import Badge from "../ui/Badge";
 import EmptyState from "../ui/EmptyState";
 import { Panel, PanelHeader } from "../ui/Panel";
@@ -13,6 +13,23 @@ interface Props {
   selectedId: number | null;
   onSelect: (id: number) => void;
   onScan: () => void;
+}
+
+/** One line telling the auditor why the call was flagged, quoting what was said. */
+function reasonOf(rec: AudioRecording): { label: string; quote?: string } | null {
+  if (rec.verdict === "ERROR") return { label: "Échec", quote: rec.aiExplanation?.replace(/^Erreur lors de l'analyse audio : /, "") || undefined };
+  if (rec.verdict === "NO_SPEECH") return null;
+  const matches = safeJsonParse<KeywordMatch[]>(rec.matchesJson, []);
+  if (matches.length) {
+    const m = matches.find((x) => x.list_name === "LISTE_1") ?? matches[0];
+    return { label: `« ${m.keyword} »`, quote: m.context_snippet || m.matched_text };
+  }
+  const signals = safeJsonParse<SemanticSignal[]>(rec.semanticSignalsJson, []);
+  if (signals.length) {
+    const s = [...signals].sort((a, b) => b.confidence - a.confidence)[0];
+    return { label: s.label, quote: s.excerpt };
+  }
+  return null;
 }
 
 export default function RecordingList({ recordings, selectedId, onSelect, onScan }: Props) {
@@ -37,6 +54,7 @@ export default function RecordingList({ recordings, selectedId, onSelect, onScan
             const tone = verdictTone(rec.verdict);
             const kws = keywordList(rec.matchedKeywordsSummary);
             const call = parseCallName(rec.fileName);
+            const reason = tone === "fraud" || tone === "suspect" || tone === "error" ? reasonOf(rec) : null;
             return (
               <li key={rec.id}>
                 <button
@@ -48,7 +66,7 @@ export default function RecordingList({ recordings, selectedId, onSelect, onScan
                 >
                   {active && <motion.span layoutId="rec-selection" className={styles.selection} transition={{ type: "spring", stiffness: 500, damping: 40 }} />}
                   <span className={`${styles.score} ${styles[tone]}`} aria-label={`Score de risque ${rec.riskScore}`}>
-                    {tone === "error" ? "!" : rec.riskScore}
+                    {tone === "error" ? "!" : tone === "silent" ? "–" : rec.riskScore}
                   </span>
                   <span className={styles.main}>
                     <span className={styles.topLine}>
@@ -82,7 +100,16 @@ export default function RecordingList({ recordings, selectedId, onSelect, onScan
                         {kws.length > 4 && <span className={styles.more}>+{kws.length - 4}</span>}
                       </span>
                     )}
-                    {rec.transcript && <span className={styles.excerpt}>{rec.transcript}</span>}
+                    {reason ? (
+                      <span className={`${styles.reason} ${styles[`reason_${tone}`] ?? ""}`}>
+                        <strong>{reason.label}</strong>
+                        {reason.quote && <span className={styles.reasonQuote}>{reason.quote}</span>}
+                      </span>
+                    ) : tone === "silent" ? (
+                      <span className={styles.excerpt}>Sonnerie ou silence : aucune parole détectée.</span>
+                    ) : (
+                      rec.transcript && <span className={styles.excerpt}>{rec.transcript}</span>
+                    )}
                   </span>
                 </button>
               </li>

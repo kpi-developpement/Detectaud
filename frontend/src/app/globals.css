@@ -5,12 +5,25 @@
  * de chaque composant (*.module.css).
  */
 :root {
+  /* Channels (used as rgba(var(--x-rgb), a) in component styles) */
+  --gold-rgb: 227, 197, 139;
+  --fill-rgb: 255, 255, 255;
+  --veil-rgb: 11, 17, 48;
+  --fraud-rgb: 255, 122, 107;
+  --suspect-rgb: 183, 156, 255;
+  --clean-rgb: 116, 216, 182;
+  --ink2-rgb: 163, 171, 207;
+  --violet-rgb: 111, 92, 255;
+
   /* Surfaces */
   --night-0: #0b1130;
   --night-1: rgba(19, 26, 63, 0.78);
   --night-1-solid: #131a3f;
   --night-2: #1a2352;
   --night-3: #222c62;
+  --header-bg: rgba(11, 17, 48, 0.94);
+  --fill-1: rgba(255, 255, 255, 0.025);
+  --fill-2: rgba(255, 255, 255, 0.05);
 
   /* Lines */
   --line: rgba(214, 222, 255, 0.09);
@@ -26,9 +39,11 @@
   --gold-bright: #f2ddb0;
   --gold-soft: rgba(227, 197, 139, 0.14);
   --on-gold: #1a1430;
+  --accent-line: rgba(227, 197, 139, 0.45);
 
   /* Verdicts */
   --fraud: #ff7a6b;
+  --fraud-ink: #ffd2cc;
   --fraud-soft: rgba(255, 122, 107, 0.13);
   --fraud-line: rgba(255, 122, 107, 0.38);
   --suspect: #b79cff;
@@ -75,6 +90,58 @@
   --dur-base: 220ms;
 
   color-scheme: dark;
+}
+
+/*
+ * Thème clair « bureau » : blanc et bleu. Le champagne devient bleu roi, les surfaces
+ * deviennent blanches ; les composants n'ont rien à changer car ils lisent les tokens.
+ */
+:root[data-theme="light"] {
+  --gold-rgb: 29, 78, 216;
+  --fill-rgb: 30, 64, 175;
+  --veil-rgb: 241, 245, 255;
+  --fraud-rgb: 220, 38, 38;
+  --suspect-rgb: 124, 58, 237;
+  --clean-rgb: 5, 150, 105;
+  --ink2-rgb: 71, 85, 125;
+  --violet-rgb: 59, 130, 246;
+
+  --night-0: #f4f7ff;
+  --night-1: rgba(255, 255, 255, 0.86);
+  --night-1-solid: #ffffff;
+  --night-2: #eaf0ff;
+  --night-3: #dbe5ff;
+  --header-bg: rgba(255, 255, 255, 0.95);
+  --fill-1: rgba(30, 64, 175, 0.035);
+  --fill-2: rgba(30, 64, 175, 0.07);
+
+  --line: rgba(30, 58, 138, 0.12);
+  --line-strong: rgba(30, 58, 138, 0.22);
+
+  --ink: #0f1b3d;
+  --ink-2: #3f4f7a;
+  --ink-3: #6b7aa3;
+
+  --gold: #1d4ed8;
+  --gold-bright: #1e40af;
+  --gold-soft: rgba(29, 78, 216, 0.09);
+  --on-gold: #ffffff;
+  --accent-line: rgba(29, 78, 216, 0.4);
+
+  --fraud: #dc2626;
+  --fraud-ink: #991b1b;
+  --fraud-soft: rgba(220, 38, 38, 0.08);
+  --fraud-line: rgba(220, 38, 38, 0.32);
+  --suspect: #7c3aed;
+  --suspect-soft: rgba(124, 58, 237, 0.08);
+  --suspect-line: rgba(124, 58, 237, 0.3);
+  --clean: #059669;
+  --clean-soft: rgba(5, 150, 105, 0.08);
+  --clean-line: rgba(5, 150, 105, 0.3);
+
+  --shadow-panel: 0 1px 2px rgba(15, 27, 61, 0.05), 0 18px 40px -28px rgba(30, 64, 175, 0.35);
+
+  color-scheme: light;
 }
 
 *,
@@ -162,4 +229,12 @@ a {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+mark {
+  background: var(--gold-soft);
+  color: var(--gold-bright);
+  box-shadow: inset 0 -2px 0 var(--accent-line);
+  border-radius: 3px;
+  padding: 0 2px;
 }

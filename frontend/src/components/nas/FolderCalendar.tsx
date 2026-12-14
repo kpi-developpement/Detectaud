@@ -1,12 +1,13 @@
 "use client";
 
 import { useMemo } from "react";
+import type { FolderStat } from "@/lib/types";
 import { DATE_FOLDER_RE, monthLabel } from "@/lib/format";
 import styles from "./FolderCalendar.module.css";
 
 interface Props {
   folders: string[];
-  analyzed: Set<string>;
+  stats: Map<string, FolderStat>;
   selected: string | null;
   onSelect: (folder: string) => void;
 }
@@ -15,7 +16,7 @@ const WEEKDAYS = ["L", "M", "M", "J", "V", "S", "D"];
 const WEEKDAY_NAMES = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"];
 
 /** NAS date folders laid out as month calendars, newest month first. */
-export default function FolderCalendar({ folders, analyzed, selected, onSelect }: Props) {
+export default function FolderCalendar({ folders, stats, selected, onSelect }: Props) {
   const months = useMemo(() => {
     const byMonth = new Map<string, Set<number>>();
     for (const f of folders) {
@@ -30,9 +31,13 @@ export default function FolderCalendar({ folders, analyzed, selected, onSelect }
         const [y, m] = key.split("-").map(Number);
         const daysInMonth = new Date(y, m, 0).getDate();
         const offset = (new Date(y, m - 1, 1).getDay() + 6) % 7; // Monday first
-        return { key, days, daysInMonth, offset, count: days.size };
+        let done = 0;
+        days.forEach((d) => {
+          if ((stats.get(`${key}-${String(d).padStart(2, "0")}`)?.total ?? 0) > 0) done++;
+        });
+        return { key, days, daysInMonth, offset, count: days.size, done };
       });
-  }, [folders]);
+  }, [folders, stats]);
 
   const others = useMemo(() => folders.filter((f) => !DATE_FOLDER_RE.test(f)), [folders]);
 
@@ -43,7 +48,9 @@ export default function FolderCalendar({ folders, analyzed, selected, onSelect }
           <section key={mo.key} className={styles.month} aria-label={monthLabel(mo.key)}>
             <header className={styles.monthHead}>
               <h3>{monthLabel(mo.key)}</h3>
-              <span>{mo.count} jours</span>
+              <span>
+                {mo.done}/{mo.count} analysés
+              </span>
             </header>
             <div className={styles.days} role="grid">
               {WEEKDAYS.map((d, i) => (
@@ -65,19 +72,26 @@ export default function FolderCalendar({ folders, analyzed, selected, onSelect }
                   );
                 }
                 const isSel = selected === folder;
-                const isDone = analyzed.has(folder);
+                const st = stats.get(folder);
+                const isDone = (st?.total ?? 0) > 0;
                 const wd = WEEKDAY_NAMES[(mo.offset + i) % 7];
+                const state = !isDone ? styles.fresh : st!.errors > 0 ? styles.hasError : st!.fraud > 0 ? styles.hasFraud : styles.done;
+                const desc = isDone
+                  ? `${st!.total} appels analysés${st!.fraud ? `, ${st!.fraud} alertes` : ""}${st!.errors ? `, ${st!.errors} erreurs` : ""}`
+                  : "pas encore analysé";
                 return (
                   <button
                     key={day}
                     id={`folder-${folder}`}
                     type="button"
-                    className={`${styles.day} ${isSel ? styles.selected : ""} ${isDone ? styles.done : ""}`}
+                    className={`${styles.day} ${state} ${isSel ? styles.selected : ""}`}
                     aria-pressed={isSel}
-                    aria-label={`${wd} ${day} ${monthLabel(mo.key)}${isDone ? ", déjà analysé" : ""}`}
+                    title={`${folder} : ${desc}`}
+                    aria-label={`${wd} ${day} ${monthLabel(mo.key)}, ${desc}`}
                     onClick={() => onSelect(folder)}
                   >
                     {day}
+                    {isDone && st!.fraud > 0 && <span className={styles.fraudCount}>{st!.fraud > 99 ? "99+" : st!.fraud}</span>}
                   </button>
                 );
               })}

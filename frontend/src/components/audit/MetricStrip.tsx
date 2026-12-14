@@ -17,7 +17,7 @@ export default function MetricStrip({ overview, activeFilter, onFilter }: Props)
       id: "ALL",
       label: "Appels analysés",
       value: overview?.totalRecordings ?? 0,
-      sub: `${(overview?.cleanRecordings ?? 0).toLocaleString("fr-FR")} sans anomalie`,
+      sub: `${(overview?.cleanRecordings ?? 0).toLocaleString("fr-FR")} sans anomalie · ${(overview?.noSpeechRecordings ?? 0).toLocaleString("fr-FR")} sans parole`,
       tone: "",
     },
     {

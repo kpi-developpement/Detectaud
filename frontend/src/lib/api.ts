@@ -1,5 +1,7 @@
 import {
   AudioRecording,
+  FolderStat,
+  RecordingSort,
   KeywordRule,
   NasSettings,
   OverviewStats,
@@ -29,15 +31,34 @@ export async function fetchRecordings(params: {
   filter?: string;
   dateFolder?: string;
   search?: string;
+  hideNoSpeech?: boolean;
+  sort?: RecordingSort;
 }): Promise<AudioRecording[]> {
   const qs = new URLSearchParams();
   if (params.filter && params.filter !== "ALL") qs.set("filter", params.filter);
   if (params.dateFolder && params.dateFolder !== "ALL")
     qs.set("dateFolder", params.dateFolder);
   if (params.search?.trim()) qs.set("search", params.search.trim());
+  if (params.hideNoSpeech) qs.set("hideNoSpeech", "true");
+  if (params.sort && params.sort !== "risk") qs.set("sort", params.sort);
   const url = `/api/recordings${qs.toString() ? `?${qs.toString()}` : ""}`;
   const res = await fetch(url, { cache: "no-store" });
   return handleJson<AudioRecording[]>(res);
+}
+
+export async function fetchFolderStats(): Promise<FolderStat[]> {
+  const res = await fetch("/api/recordings/folder-stats", { cache: "no-store" });
+  return handleJson<FolderStat[]>(res);
+}
+
+export async function reanalyzeRecording(id: number): Promise<AudioRecording> {
+  const res = await fetch(`/api/recordings/${id}/reanalyze`, { method: "POST" });
+  return handleJson<AudioRecording>(res);
+}
+
+/** Re-queues every recording whose last analysis ended in ERROR. */
+export function retryFailedAnalyses(): Promise<ScanJob> {
+  return triggerNasScan("RETRY_ERRORS", true);
 }
 
 export async function triggerNasScan(

@@ -1,6 +1,7 @@
 "use client";
 
-import type { AudioRecording, OverviewStats } from "@/lib/types";
+import type { AudioRecording, OverviewStats, RecordingSort } from "@/lib/types";
+import Button from "../ui/Button";
 import FilterBar from "./FilterBar";
 import ForensicInspector from "./ForensicInspector";
 import MetricStrip from "./MetricStrip";
@@ -21,6 +22,12 @@ interface Props {
   onUpdated: (r: AudioRecording) => void;
   onNotify: (msg: string) => void;
   onScan: () => void;
+  sort: RecordingSort;
+  onSort: (v: RecordingSort) => void;
+  hideNoSpeech: boolean;
+  onHideNoSpeech: (v: boolean) => void;
+  onRetryErrors: () => void;
+  scanRunning: boolean;
 }
 
 export default function AuditView(p: Props) {
@@ -28,6 +35,22 @@ export default function AuditView(p: Props) {
   return (
     <div className={styles.view}>
       <MetricStrip overview={p.overview} activeFilter={p.verdict} onFilter={p.onVerdict} />
+      {(p.overview?.errorRecordings ?? 0) > 0 && (
+        <div className={styles.retry} role="status" data-reveal>
+          <p>
+            <strong>{p.overview!.errorRecordings.toLocaleString("fr-FR")} appel{p.overview!.errorRecordings > 1 ? "s" : ""} en erreur</strong> : l&apos;analyse
+            n&apos;a pas abouti (service IA arrêté, modèle manquant…). Une fois la cause corrigée, relancez-les.
+          </p>
+          <div className={styles.retryActions}>
+            <Button size="sm" variant="ghost" onClick={() => p.onVerdict("ERROR")}>
+              Voir les erreurs
+            </Button>
+            <Button id="btn-retry-errors" size="sm" variant="primary" disabled={p.scanRunning} onClick={p.onRetryErrors}>
+              Relancer les erreurs
+            </Button>
+          </div>
+        </div>
+      )}
       <FilterBar
         search={p.search}
         onSearch={p.onSearch}
@@ -36,6 +59,10 @@ export default function AuditView(p: Props) {
         verdict={p.verdict}
         onVerdict={p.onVerdict}
         dateFolders={p.overview?.dateFolders ?? []}
+        sort={p.sort}
+        onSort={p.onSort}
+        hideNoSpeech={p.hideNoSpeech}
+        onHideNoSpeech={p.onHideNoSpeech}
       />
       <div className={styles.split}>
         <RecordingList recordings={p.recordings} selectedId={p.selectedId} onSelect={p.onSelect} onScan={p.onScan} />

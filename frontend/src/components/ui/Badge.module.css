@@ -10,7 +10,7 @@
   white-space: nowrap;
   border: 1px solid var(--line-strong);
   color: var(--ink-2);
-  background: rgba(255, 255, 255, 0.03);
+  background: rgba(var(--fill-rgb), 0.03);
   font-variant-numeric: tabular-nums;
 }
 
@@ -42,6 +42,11 @@
 
 .gold {
   color: var(--gold);
-  border-color: rgba(227, 197, 139, 0.4);
+  border-color: rgba(var(--gold-rgb), 0.4);
   background: var(--gold-soft);
+}
+
+.silent {
+  color: var(--ink-3);
+  border-style: dashed;
 }

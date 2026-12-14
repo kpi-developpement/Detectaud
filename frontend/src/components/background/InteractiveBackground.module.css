@@ -4,8 +4,8 @@
   z-index: 0;
   pointer-events: none;
   background:
-    radial-gradient(1200px 600px at 75% -10%, rgba(111, 92, 255, 0.18), transparent 60%),
-    radial-gradient(900px 500px at 10% 110%, rgba(227, 197, 139, 0.08), transparent 60%),
+    radial-gradient(1200px 600px at 75% -10%, rgba(var(--violet-rgb), 0.18), transparent 60%),
+    radial-gradient(900px 500px at 10% 110%, rgba(var(--gold-rgb), 0.08), transparent 60%),
     var(--night-0);
 }
 
@@ -18,5 +18,5 @@
 .vignette {
   position: absolute;
   inset: 0;
-  background: linear-gradient(180deg, rgba(11, 17, 48, 0.25) 0%, rgba(11, 17, 48, 0.32) 45%, rgba(11, 17, 48, 0) 100%);
+  background: linear-gradient(180deg, rgba(var(--veil-rgb), 0.25) 0%, rgba(var(--veil-rgb), 0.32) 45%, rgba(var(--veil-rgb), 0) 100%);
 }

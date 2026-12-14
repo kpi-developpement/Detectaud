@@ -27,7 +27,7 @@
   gap: var(--s-2);
   padding: var(--s-4);
   border-radius: 14px;
-  border: 1px dashed rgba(227, 197, 139, 0.35);
+  border: 1px dashed rgba(var(--gold-rgb), 0.35);
 }
 
 .callout h3 {

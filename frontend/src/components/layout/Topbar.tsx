@@ -11,9 +11,11 @@ interface Props {
   activeTab: TabId;
   onTabChange: (id: TabId) => void;
   actions: ReactNode;
+  /** Rendered under the tabs, inside the sticky header (e.g. scan progress). */
+  children?: ReactNode;
 }
 
-export default function Topbar({ uncPath, scheduleLabel, tabs, activeTab, onTabChange, actions }: Props) {
+export default function Topbar({ uncPath, scheduleLabel, tabs, activeTab, onTabChange, actions, children }: Props) {
   return (
     <header className={styles.topbar} data-reveal>
       <div className={styles.row}>
@@ -35,6 +37,7 @@ export default function Topbar({ uncPath, scheduleLabel, tabs, activeTab, onTabC
         <div className={styles.actions}>{actions}</div>
       </div>
       <NavTabs tabs={tabs} active={activeTab} onChange={onTabChange} />
+      {children}
     </header>
   );
 }
