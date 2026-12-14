@@ -1,0 +1,7 @@
+# Optional dependencies for fine-tuning & running your custom Kyntus CamemBERT fraud classifier
+torch>=2.4.0
+transformers>=4.46.0
+datasets>=3.1.0
+scikit-learn>=1.5.2
+accelerate>=1.1.0
+sentencepiece>=0.2.0

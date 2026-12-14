@@ -1,0 +1,13 @@
+# Versions chosen so that EVERY native package ships a prebuilt wheel for
+# Windows x64 on Python 3.11 -> 3.14 (no C compiler / Cython build required).
+# Install on Windows with:  python -m pip install --only-binary=:all: -r requirements.txt
+fastapi>=0.115.6
+uvicorn>=0.34.0
+python-multipart>=0.0.20
+python-dotenv>=1.0.1
+pydantic>=2.11
+numpy>=2.3
+av>=14
+ctranslate2>=4.6
+faster-whisper>=1.2.1
+httpx>=0.28.1

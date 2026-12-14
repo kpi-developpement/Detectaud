@@ -1,0 +1,100 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: detectaud-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-detectaud}
+      POSTGRES_USER: ${POSTGRES_USER:-detectaud}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-detectaud_secure_db_pwd}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-detectaud} -d ${POSTGRES_DB:-detectaud}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  ai-service:
+    build:
+      context: ./ai-service
+      dockerfile: Dockerfile
+    container_name: detectaud-ai-service
+    restart: unless-stopped
+    environment:
+      WHISPER_MODEL_SIZE: ${WHISPER_MODEL_SIZE:-small}
+      WHISPER_DEVICE: ${WHISPER_DEVICE:-auto}
+      WHISPER_COMPUTE_TYPE: ${WHISPER_COMPUTE_TYPE:-int8}
+      WHISPER_DOWNLOAD_ROOT: /app/models/whisper
+      CUSTOM_CAMEMBERT_MODEL_DIR: /app/models/kyntus-fraud-camembert
+      LOCAL_OLLAMA_URL: ${LOCAL_OLLAMA_URL:-}
+      LOCAL_OLLAMA_MODEL: ${LOCAL_OLLAMA_MODEL:-qwen2.5:3b}
+    ports:
+      - "${AI_SERVICE_PORT:-8000}:8000"
+    volumes:
+      - ai_models:/app/models
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: detectaud-backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      ai-service:
+        condition: service_started
+    environment:
+      BACKEND_PORT: 8080
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-detectaud}
+      POSTGRES_USER: ${POSTGRES_USER:-detectaud}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-detectaud_secure_db_pwd}
+      AI_SERVICE_URL: http://ai-service:8000
+      AUDIO_CACHE_DIR: /app/data/audio-cache
+      NAS_MODE: ${NAS_MODE:-SMB}
+      NAS_HOST: ${NAS_HOST:-nas.kyntus.fr}
+      NAS_PORT: ${NAS_PORT:-445}
+      NAS_SHARE: ${NAS_SHARE:-Enregistrement}
+      NAS_BASE_PATH: ${NAS_BASE_PATH:-audio_mails}
+      NAS_DOMAIN: ${NAS_DOMAIN:-}
+      NAS_USERNAME: ${NAS_USERNAME:-IA_Agent}
+      NAS_PASSWORD: ${NAS_PASSWORD:-}
+      NAS_LOCAL_FALLBACK_DIR: /app/data/nas-mirror/audio_mails
+      SCAN_AUTO_FALLBACK_LOCAL: ${SCAN_AUTO_FALLBACK_LOCAL:-true}
+    ports:
+      - "${BACKEND_PORT:-8080}:8080"
+    volumes:
+      - ./data:/app/data
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: detectaud-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    environment:
+      BACKEND_INTERNAL_URL: http://backend:8080
+      NODE_ENV: production
+    ports:
+      - "${FRONTEND_PORT:-3000}:3000"
+
+  # Optionnel : Activer un LLM 100% local via `docker compose --profile ollama up -d`
+  ollama:
+    image: ollama/ollama:latest
+    container_name: detectaud-ollama
+    profiles: ["ollama"]
+    restart: unless-stopped
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+
+volumes:
+  postgres_data:
+  ai_models:
+  ollama_data:

@@ -1,0 +1,43 @@
+# Secrets & Environment (NEVER commit real NAS credentials)
+.env
+.env.local
+.env.*.local
+
+# Java / Spring Boot
+backend/target/
+*.class
+*.jar
+*.war
+.mvn/wrapper/maven-wrapper.jar
+
+# Python / FastAPI AI Service
+ai-service/.venv/
+ai-service/__pycache__/
+**/__pycache__/
+*.py[cod]
+ai-service/models/
+ai-service/.cache/
+
+# Next.js Frontend
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+frontend/build/
+npm-debug.log*
+
+# Runtime Audio Cache & Volumes
+data/
+sample-nas/
+postgres-data/
+
+# IDE & OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+
+# >>> AI_CONTEXT_MAP_IGNORE >>>
+.context/*.tmp.md
+*_context.md
+*.context.md
+# <<< AI_CONTEXT_MAP_IGNORE <<<

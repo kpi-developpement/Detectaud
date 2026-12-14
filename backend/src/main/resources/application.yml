@@ -1,0 +1,46 @@
+server:
+  port: ${BACKEND_PORT:2344}
+
+spring:
+  application:
+    name: detectaud-backend
+  servlet:
+    multipart:
+      max-file-size: 150MB
+      max-request-size: 150MB
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/detectaud}
+    username: ${POSTGRES_USER:postgres}
+    password: ${POSTGRES_PASSWORD:waeloujdiastral481123456}
+    driver-class-name: org.postgresql.Driver
+  jpa:
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+
+detectaud:
+  ai-service-url: ${AI_SERVICE_URL:http://localhost:8000}
+  audio-cache-dir: ${AUDIO_CACHE_DIR:./data/audio-cache}
+  nas:
+    mode: ${NAS_MODE:SMB}
+    host: ${NAS_HOST:nas.kyntus.fr}
+    port: ${NAS_PORT:445}
+    share: ${NAS_SHARE:Enregistrement}
+    base-path: ${NAS_BASE_PATH:audio_mails}
+    domain: ${NAS_DOMAIN:}
+    username: ${NAS_USERNAME:IA_Agent}
+    password: ${NAS_PASSWORD:}
+    local-fallback-dir: ${NAS_LOCAL_FALLBACK_DIR:./data/nas-mirror/audio_mails}
+    auto-fallback-local: ${SCAN_AUTO_FALLBACK_LOCAL:true}
+    daily-scan-enabled: true
+    daily-scan-time: ${DAILY_SCAN_TIME:02:00}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info

@@ -1,0 +1,174 @@
+import {
+  AudioRecording,
+  KeywordRule,
+  NasSettings,
+  OverviewStats,
+  ScanJob,
+} from "./types";
+
+async function handleJson<T>(res: Response): Promise<T> {
+  if (!res.ok) {
+    let errMsg = `HTTP ${res.status}`;
+    try {
+      const body = await res.json();
+      if (body?.error) errMsg = body.error;
+    } catch {
+      // ignore
+    }
+    throw new Error(errMsg);
+  }
+  return res.json() as Promise<T>;
+}
+
+export async function fetchOverview(): Promise<OverviewStats> {
+  const res = await fetch("/api/overview", { cache: "no-store" });
+  return handleJson<OverviewStats>(res);
+}
+
+export async function fetchRecordings(params: {
+  filter?: string;
+  dateFolder?: string;
+  search?: string;
+}): Promise<AudioRecording[]> {
+  const qs = new URLSearchParams();
+  if (params.filter && params.filter !== "ALL") qs.set("filter", params.filter);
+  if (params.dateFolder && params.dateFolder !== "ALL")
+    qs.set("dateFolder", params.dateFolder);
+  if (params.search?.trim()) qs.set("search", params.search.trim());
+  const url = `/api/recordings${qs.toString() ? `?${qs.toString()}` : ""}`;
+  const res = await fetch(url, { cache: "no-store" });
+  return handleJson<AudioRecording[]>(res);
+}
+
+export async function triggerNasScan(
+  targetDateFolder = "ALL",
+  forceReanalyze = false
+): Promise<ScanJob> {
+  const res = await fetch("/api/scans/trigger", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ targetDateFolder, forceReanalyze }),
+  });
+  return handleJson<ScanJob>(res);
+}
+
+export async function fetchScans(): Promise<ScanJob[]> {
+  const res = await fetch("/api/scans", { cache: "no-store" });
+  return handleJson<ScanJob[]>(res);
+}
+
+export async function uploadAudioForAnalysis(
+  file: File,
+  dateFolder?: string
+): Promise<AudioRecording> {
+  const formData = new FormData();
+  formData.append("file", file);
+  if (dateFolder) formData.append("dateFolder", dateFolder);
+  const res = await fetch("/api/recordings/upload", {
+    method: "POST",
+    body: formData,
+  });
+  return handleJson<AudioRecording>(res);
+}
+
+export async function updateReviewStatus(
+  id: number,
+  reviewStatus: "PENDING" | "CONFIRMED_FRAUD" | "FALSE_POSITIVE",
+  reviewerNote?: string
+): Promise<AudioRecording> {
+  const res = await fetch(`/api/recordings/${id}/review`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ reviewStatus, reviewerNote: reviewerNote ?? "" }),
+  });
+  return handleJson<AudioRecording>(res);
+}
+
+export async function reEvaluateHistory(): Promise<{
+  updatedCount: number;
+  message: string;
+}> {
+  const res = await fetch("/api/recordings/re-evaluate", { method: "POST" });
+  return handleJson(res);
+}
+
+export async function fetchKeywords(): Promise<KeywordRule[]> {
+  const res = await fetch("/api/keywords", { cache: "no-store" });
+  return handleJson<KeywordRule[]>(res);
+}
+
+export async function addKeyword(
+  term: string,
+  listName: "LISTE_1" | "LISTE_2"
+): Promise<KeywordRule> {
+  const res = await fetch("/api/keywords", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ term, listName }),
+  });
+  return handleJson<KeywordRule>(res);
+}
+
+export async function bulkAddKeywords(
+  termsText: string,
+  listName: "LISTE_1" | "LISTE_2"
+): Promise<{ added: number; skipped: number }> {
+  const res = await fetch("/api/keywords/bulk", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ termsText, listName }),
+  });
+  return handleJson(res);
+}
+
+export async function toggleKeyword(
+  id: number,
+  active: boolean
+): Promise<KeywordRule> {
+  const res = await fetch(`/api/keywords/${id}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ active }),
+  });
+  return handleJson<KeywordRule>(res);
+}
+
+export async function deleteKeyword(id: number): Promise<void> {
+  const res = await fetch(`/api/keywords/${id}`, { method: "DELETE" });
+  await handleJson(res);
+}
+
+export async function fetchNasSettings(): Promise<NasSettings> {
+  const res = await fetch("/api/nas/settings", { cache: "no-store" });
+  return handleJson<NasSettings>(res);
+}
+
+export async function updateNasSettings(
+  payload: Partial<NasSettings> & { password?: string }
+): Promise<NasSettings> {
+  const res = await fetch("/api/nas/settings", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return handleJson<NasSettings>(res);
+}
+
+export async function testNasConnection(): Promise<Record<string, unknown>> {
+  const res = await fetch("/api/nas/test", { method: "POST" });
+  return handleJson(res);
+}
+
+export async function fetchNasFolders(): Promise<{
+  source: string;
+  folders: string[];
+  error?: string;
+}> {
+  const res = await fetch("/api/nas/folders", { cache: "no-store" });
+  return handleJson(res);
+}
+
+export async function fetchAiStatus(): Promise<Record<string, unknown>> {
+  const res = await fetch("/api/ai/status", { cache: "no-store" });
+  return handleJson(res);
+}

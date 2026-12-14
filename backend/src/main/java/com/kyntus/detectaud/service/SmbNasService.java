@@ -1,0 +1,397 @@
+package com.kyntus.detectaud.service;
+
+import com.hierynomus.msdtyp.AccessMask;
+import com.hierynomus.msfscc.FileAttributes;
+import com.hierynomus.msfscc.fileinformation.FileIdBothDirectoryInformation;
+import com.hierynomus.mssmb2.SMB2CreateDisposition;
+import com.hierynomus.mssmb2.SMB2ShareAccess;
+import com.hierynomus.protocol.commons.EnumWithValue;
+import com.hierynomus.smbj.SMBClient;
+import com.hierynomus.smbj.SmbConfig;
+import com.hierynomus.smbj.auth.AuthenticationContext;
+import com.hierynomus.smbj.connection.Connection;
+import com.hierynomus.smbj.session.Session;
+import com.hierynomus.smbj.share.DiskShare;
+import com.kyntus.detectaud.model.NasSettingsEntity;
+import com.kyntus.detectaud.repository.NasSettingsRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.*;
+import java.time.Instant;
+import java.util.*;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
+
+@Service
+public class SmbNasService {
+
+    private static final Logger log = LoggerFactory.getLogger(SmbNasService.class);
+
+    private static final Set<String> AUDIO_EXTENSIONS = Set.of(
+            ".wav", ".mp3", ".m4a", ".ogg", ".flac", ".aac", ".opus", ".wma"
+    );
+
+    private final NasSettingsRepository settingsRepo;
+
+    @Value("${detectaud.audio-cache-dir:./data/audio-cache}")
+    private String audioCacheDir;
+
+    public SmbNasService(NasSettingsRepository settingsRepo) {
+        this.settingsRepo = settingsRepo;
+    }
+
+    public record DiscoveredAudio(
+            String fileName,
+            String dateFolder,
+            String remotePath,
+            String sourceType,
+            long fileSizeBytes,
+            Instant lastModified,
+            String smbInternalPath,
+            Path localSourcePath
+    ) {}
+
+    public record NasDiscoveryResult(
+            String sourceUsed,
+            String note,
+            List<DiscoveredAudio> files
+    ) {}
+
+    public NasSettingsEntity getSettings() {
+        return settingsRepo.findById(1L).orElseGet(() -> settingsRepo.save(new NasSettingsEntity()));
+    }
+
+    public Map<String, Object> testConnection() {
+        NasSettingsEntity s = getSettings();
+        Map<String, Object> result = new LinkedHashMap<>();
+        String uncPath = "\\\\" + s.getHost() + "\\" + s.getShareName()
+                + (s.getBasePath() != null && !s.getBasePath().isBlank() ? "\\" + s.getBasePath() : "");
+        result.put("uncPath", uncPath);
+        result.put("configuredMode", s.getMode());
+        result.put("username", s.getUsername());
+
+        if ("SMB".equalsIgnoreCase(s.getMode())) {
+            try {
+                List<String> folders = listSmbDateFolders(s);
+                result.put("smbReachable", true);
+                result.put("activeSource", "NAS_SMB");
+                result.put("foldersCount", folders.size());
+                result.put("sampleFolders", folders.stream().limit(15).toList());
+                result.put("message", "Connexion SMB réussie vers " + uncPath + " (" + folders.size() + " dossiers détectés).");
+                return result;
+            } catch (Exception ex) {
+                result.put("smbReachable", false);
+                result.put("smbError", ex.getClass().getSimpleName() + ": " + ex.getMessage());
+                if (!s.isAutoFallbackLocal()) {
+                    result.put("activeSource", "NONE");
+                    result.put("message", "Échec connexion SMB vers " + uncPath + " : " + ex.getMessage());
+                    return result;
+                }
+            }
+        }
+
+        // Local mirror check
+        List<String> localFolders = listLocalDateFolders(s);
+        result.put("localFallbackDir", s.getLocalFallbackDir());
+        result.put("localMirrorReady", Files.isDirectory(Paths.get(s.getLocalFallbackDir())));
+        result.put("activeSource", "LOCAL_MIRROR");
+        result.put("foldersCount", localFolders.size());
+        result.put("sampleFolders", localFolders.stream().limit(15).toList());
+        if ("SMB".equalsIgnoreCase(s.getMode())) {
+            result.put("message", "NAS SMB (" + s.getHost() + ") hors réseau VPN actuel — bascule active sur le répertoire miroir local (" + localFolders.size() + " dossiers).");
+        } else {
+            result.put("message", "Mode Répertoire Local actif (" + localFolders.size() + " dossiers détectés).");
+        }
+        return result;
+    }
+
+    public Map<String, Object> listFoldersOverview() {
+        NasSettingsEntity s = getSettings();
+        Map<String, Object> out = new LinkedHashMap<>();
+        if ("SMB".equalsIgnoreCase(s.getMode())) {
+            try {
+                List<String> smbFolders = listSmbDateFolders(s);
+                out.put("source", "NAS_SMB");
+                out.put("folders", smbFolders);
+                return out;
+            } catch (Exception ex) {
+                log.debug("SMB list folders unavailable ({}), checking local fallback.", ex.getMessage());
+                if (!s.isAutoFallbackLocal()) {
+                    out.put("source", "NAS_SMB_ERROR");
+                    out.put("error", ex.getMessage());
+                    out.put("folders", List.of());
+                    return out;
+                }
+            }
+        }
+        out.put("source", "LOCAL_MIRROR");
+        out.put("folders", listLocalDateFolders(s));
+        return out;
+    }
+
+    public NasDiscoveryResult discoverFiles(Set<String> filterDateFolders) throws IOException {
+        NasSettingsEntity s = getSettings();
+        if ("SMB".equalsIgnoreCase(s.getMode())) {
+            try {
+                List<DiscoveredAudio> smbFiles = discoverSmbAudioFiles(s, filterDateFolders);
+                return new NasDiscoveryResult(
+                        "NAS_SMB",
+                        "Scan SMB direct sur \\\\" + s.getHost() + "\\" + s.getShareName(),
+                        smbFiles
+                );
+            } catch (Exception ex) {
+                log.warn("SMB discovery failed on {}: {}", s.getHost(), ex.getMessage());
+                if (!s.isAutoFallbackLocal()) {
+                    throw new IOException("Connexion SMB impossible vers \\\\" + s.getHost() + "\\" + s.getShareName() + " : " + ex.getMessage(), ex);
+                }
+                List<DiscoveredAudio> fallbackFiles = discoverLocalAudioFiles(s, filterDateFolders);
+                return new NasDiscoveryResult(
+                        "LOCAL_MIRROR",
+                        "NAS SMB injoignable (" + ex.getMessage() + ") — scan exécuté sur le miroir local",
+                        fallbackFiles
+                );
+            }
+        }
+
+        List<DiscoveredAudio> localFiles = discoverLocalAudioFiles(s, filterDateFolders);
+        return new NasDiscoveryResult("LOCAL_MIRROR", "Scan exécuté sur le dossier local configuré", localFiles);
+    }
+
+    public Path materializeToCache(DiscoveredAudio item) throws IOException {
+        Path cacheRoot = Paths.get(audioCacheDir).toAbsolutePath().normalize();
+        Path folderDir = cacheRoot.resolve(sanitizeSegment(item.dateFolder()));
+        Files.createDirectories(folderDir);
+        Path target = folderDir.resolve(sanitizeSegment(item.fileName()));
+
+        if (Files.isRegularFile(target) && Files.size(target) > 0 && Files.size(target) == item.fileSizeBytes()) {
+            return target;
+        }
+
+        if ("NAS_SMB".equals(item.sourceType())) {
+            NasSettingsEntity s = getSettings();
+            SmbConfig config = buildSmbConfig();
+            try (SMBClient client = new SMBClient(config);
+                 Connection connection = client.connect(s.getHost(), s.getPort())) {
+                AuthenticationContext auth = new AuthenticationContext(
+                        s.getUsername(),
+                        (s.getPassword() != null ? s.getPassword() : "").toCharArray(),
+                        s.getDomain() != null ? s.getDomain() : ""
+                );
+                try (Session session = connection.authenticate(auth);
+                     DiskShare share = (DiskShare) session.connectShare(s.getShareName());
+                     com.hierynomus.smbj.share.File remoteFile = share.openFile(
+                             item.smbInternalPath(),
+                             EnumSet.of(AccessMask.GENERIC_READ),
+                             null,
+                             SMB2ShareAccess.ALL,
+                             SMB2CreateDisposition.FILE_OPEN,
+                             null
+                     );
+                     InputStream is = remoteFile.getInputStream()) {
+                    Files.copy(is, target, StandardCopyOption.REPLACE_EXISTING);
+                }
+            }
+            return target;
+        } else {
+            Files.copy(item.localSourcePath(), target, StandardCopyOption.REPLACE_EXISTING);
+            return target;
+        }
+    }
+
+    private List<String> listSmbDateFolders(NasSettingsEntity s) throws IOException {
+        SmbConfig config = buildSmbConfig();
+        List<String> folders = new ArrayList<>();
+        try (SMBClient client = new SMBClient(config);
+             Connection connection = client.connect(s.getHost(), s.getPort())) {
+            AuthenticationContext auth = new AuthenticationContext(
+                    s.getUsername(),
+                    (s.getPassword() != null ? s.getPassword() : "").toCharArray(),
+                    s.getDomain() != null ? s.getDomain() : ""
+            );
+            try (Session session = connection.authenticate(auth);
+                 DiskShare share = (DiskShare) session.connectShare(s.getShareName())) {
+                String base = normalizeSmbPath(s.getBasePath());
+                for (FileIdBothDirectoryInformation info : share.list(base)) {
+                    String name = info.getFileName();
+                    if (".".equals(name) || "..".equals(name)) continue;
+                    boolean isDir = EnumWithValue.EnumUtils.isSet(
+                            info.getFileAttributes(), FileAttributes.FILE_ATTRIBUTE_DIRECTORY
+                    );
+                    if (isDir) {
+                        folders.add(name);
+                    }
+                }
+            }
+        }
+        folders.sort(Comparator.reverseOrder());
+        return folders;
+    }
+
+    private List<DiscoveredAudio> discoverSmbAudioFiles(NasSettingsEntity s, Set<String> filterDateFolders) throws IOException {
+        SmbConfig config = buildSmbConfig();
+        List<DiscoveredAudio> discovered = new ArrayList<>();
+        try (SMBClient client = new SMBClient(config);
+             Connection connection = client.connect(s.getHost(), s.getPort())) {
+            AuthenticationContext auth = new AuthenticationContext(
+                    s.getUsername(),
+                    (s.getPassword() != null ? s.getPassword() : "").toCharArray(),
+                    s.getDomain() != null ? s.getDomain() : ""
+            );
+            try (Session session = connection.authenticate(auth);
+                 DiskShare share = (DiskShare) session.connectShare(s.getShareName())) {
+                String base = normalizeSmbPath(s.getBasePath());
+                for (FileIdBothDirectoryInformation entry : share.list(base)) {
+                    String name = entry.getFileName();
+                    if (".".equals(name) || "..".equals(name)) continue;
+                    boolean isDir = EnumWithValue.EnumUtils.isSet(
+                            entry.getFileAttributes(), FileAttributes.FILE_ATTRIBUTE_DIRECTORY
+                    );
+                    String entryPath = base.isEmpty() ? name : base + "\\" + name;
+
+                    if (isDir) {
+                        if (filterDateFolders != null && !filterDateFolders.isEmpty() && !filterDateFolders.contains(name)) {
+                            continue;
+                        }
+                        collectSmbFilesRecursive(share, s, name, entryPath, discovered, 0);
+                    } else if (isAudioFile(name) && (filterDateFolders == null || filterDateFolders.isEmpty())) {
+                        Instant mtime = entry.getChangeTime() != null ? entry.getChangeTime().toInstant() : Instant.now();
+                        String remoteUri = String.format("smb://%s/%s/%s", s.getHost(), s.getShareName(), entryPath.replace('\\', '/'));
+                        discovered.add(new DiscoveredAudio(
+                                name, "ROOT", remoteUri, "NAS_SMB",
+                                entry.getEndOfFile(), mtime, entryPath, null
+                        ));
+                    }
+                }
+            }
+        }
+        return discovered;
+    }
+
+    private void collectSmbFilesRecursive(
+            DiskShare share,
+            NasSettingsEntity s,
+            String topDateFolder,
+            String currentSmbDir,
+            List<DiscoveredAudio> out,
+            int depth
+    ) {
+        if (depth > 4) return;
+        for (FileIdBothDirectoryInformation item : share.list(currentSmbDir)) {
+            String name = item.getFileName();
+            if (".".equals(name) || "..".equals(name)) continue;
+            boolean isDir = EnumWithValue.EnumUtils.isSet(
+                    item.getFileAttributes(), FileAttributes.FILE_ATTRIBUTE_DIRECTORY
+            );
+            String childPath = currentSmbDir + "\\" + name;
+            if (isDir) {
+                collectSmbFilesRecursive(share, s, topDateFolder, childPath, out, depth + 1);
+            } else if (isAudioFile(name)) {
+                Instant mtime = item.getChangeTime() != null ? item.getChangeTime().toInstant() : Instant.now();
+                String remoteUri = String.format("smb://%s/%s/%s", s.getHost(), s.getShareName(), childPath.replace('\\', '/'));
+                out.add(new DiscoveredAudio(
+                        name, topDateFolder, remoteUri, "NAS_SMB",
+                        item.getEndOfFile(), mtime, childPath, null
+                ));
+            }
+        }
+    }
+
+    private List<String> listLocalDateFolders(NasSettingsEntity s) {
+        Path root = Paths.get(s.getLocalFallbackDir()).toAbsolutePath().normalize();
+        if (!Files.isDirectory(root)) {
+            return List.of();
+        }
+        try (Stream<Path> stream = Files.list(root)) {
+            return stream
+                    .filter(Files::isDirectory)
+                    .map(p -> p.getFileName().toString())
+                    .sorted(Comparator.reverseOrder())
+                    .toList();
+        } catch (IOException e) {
+            return List.of();
+        }
+    }
+
+    private List<DiscoveredAudio> discoverLocalAudioFiles(NasSettingsEntity s, Set<String> filterDateFolders) throws IOException {
+        Path root = Paths.get(s.getLocalFallbackDir()).toAbsolutePath().normalize();
+        Files.createDirectories(root);
+        List<DiscoveredAudio> out = new ArrayList<>();
+
+        try (Stream<Path> entries = Files.list(root)) {
+            for (Path entry : entries.toList()) {
+                String name = entry.getFileName().toString();
+                if (Files.isDirectory(entry)) {
+                    if (filterDateFolders != null && !filterDateFolders.isEmpty() && !filterDateFolders.contains(name)) {
+                        continue;
+                    }
+                    try (Stream<Path> walk = Files.walk(entry, 4)) {
+                        for (Path file : walk.filter(Files::isRegularFile).toList()) {
+                            String fn = file.getFileName().toString();
+                            if (isAudioFile(fn)) {
+                                String rel = root.relativize(file).toString().replace('\\', '/');
+                                out.add(new DiscoveredAudio(
+                                        fn,
+                                        name,
+                                        "local://audio_mails/" + rel,
+                                        "LOCAL_MIRROR",
+                                        Files.size(file),
+                                        Files.getLastModifiedTime(file).toInstant(),
+                                        null,
+                                        file
+                                ));
+                            }
+                        }
+                    }
+                } else if (Files.isRegularFile(entry) && isAudioFile(name)
+                        && (filterDateFolders == null || filterDateFolders.isEmpty())) {
+                    out.add(new DiscoveredAudio(
+                            name,
+                            "ROOT",
+                            "local://audio_mails/" + name,
+                            "LOCAL_MIRROR",
+                            Files.size(entry),
+                            Files.getLastModifiedTime(entry).toInstant(),
+                            null,
+                            entry
+                    ));
+                }
+            }
+        }
+        return out;
+    }
+
+    private SmbConfig buildSmbConfig() {
+        return SmbConfig.builder()
+                .withTimeout(8, TimeUnit.SECONDS)
+                .withSoTimeout(12, TimeUnit.SECONDS)
+                .withMultiProtocolNegotiate(true)
+                .build();
+    }
+
+    public static boolean isAudioFile(String filename) {
+        if (filename == null) return false;
+        String lower = filename.toLowerCase(Locale.ROOT);
+        for (String ext : AUDIO_EXTENSIONS) {
+            if (lower.endsWith(ext)) return true;
+        }
+        return false;
+    }
+
+    private static String normalizeSmbPath(String raw) {
+        if (raw == null) return "";
+        String cleaned = raw.trim().replace('/', '\\');
+        while (cleaned.startsWith("\\")) cleaned = cleaned.substring(1);
+        while (cleaned.endsWith("\\")) cleaned = cleaned.substring(0, cleaned.length() - 1);
+        return cleaned;
+    }
+
+    private static String sanitizeSegment(String s) {
+        if (s == null || s.isBlank()) return "unknown";
+        return s.replaceAll("[^A-Za-z0-9._-]", "_");
+    }
+}

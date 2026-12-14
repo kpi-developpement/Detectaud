@@ -1,0 +1,42 @@
+import os
+from pathlib import Path
+
+# Automatically load the project-root .env (Detectaud/.env) and ai-service/.env if present,
+# so `python -m uvicorn app.main:app` works on Windows without extra flags.
+try:
+    from dotenv import load_dotenv
+
+    _here = Path(__file__).resolve().parent  # ai-service/app
+    for _candidate in (_here.parent / ".env", _here.parent.parent / ".env"):
+        if _candidate.is_file():
+            load_dotenv(_candidate, override=False)
+except Exception:
+    pass
+
+_AI_SERVICE_DIR = Path(__file__).resolve().parent.parent
+
+
+def _resolve_dir(value: str) -> str:
+    """Resolve relative model paths against the ai-service folder (works on Windows & Docker)."""
+    p = Path(value)
+    return str(p if p.is_absolute() else (_AI_SERVICE_DIR / p).resolve())
+
+
+class Settings:
+    WHISPER_MODEL_SIZE: str = os.getenv("WHISPER_MODEL_SIZE", "base")
+    WHISPER_DEVICE: str = os.getenv("WHISPER_DEVICE", "auto")
+    WHISPER_COMPUTE_TYPE: str = os.getenv("WHISPER_COMPUTE_TYPE", "int8")
+    WHISPER_DOWNLOAD_ROOT: str = _resolve_dir(os.getenv("WHISPER_DOWNLOAD_ROOT", "models/whisper"))
+    DEFAULT_LANGUAGE: str = os.getenv("DEFAULT_LANGUAGE", "fr")
+
+    # Optional self-hosted custom fine-tuned CamemBERT model directory
+    CUSTOM_CAMEMBERT_MODEL_DIR: str = _resolve_dir(
+        os.getenv("CUSTOM_CAMEMBERT_MODEL_DIR", "models/kyntus-fraud-camembert")
+    )
+
+    # Optional 100% local Ollama instance (e.g. http://ollama:11434) — never calls external cloud APIs
+    LOCAL_OLLAMA_URL: str = os.getenv("LOCAL_OLLAMA_URL", "").strip()
+    LOCAL_OLLAMA_MODEL: str = os.getenv("LOCAL_OLLAMA_MODEL", "qwen2.5:3b").strip()
+
+
+settings = Settings()
