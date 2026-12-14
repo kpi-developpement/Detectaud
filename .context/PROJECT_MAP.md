@@ -1,5 +1,5 @@
-# Project: Detectaud-main
-_llm_extractor v3.0 · 2026-12-14 14:13 · 25 files · ~12,032 tokens_
+# Project: Detectaud
+_llm_extractor v3.0 · 2026-12-14 13:39 · 25 files · ~12,017 tokens_
 
 > **How to read:** comments and import/using/package lines are stripped; files marked `[sig]` show signatures only: `{ … }` / `...` = body omitted; `[omitted]` = exists in the project but left out (token budget); `***` = redacted secret.
 
@@ -25,7 +25,7 @@ KeywordInput, TranscriptSegment, KeywordMatchOut, SemanticSignalOut, FraudAnalys
 
 ## Structure
 ```
-Detectaud-main/
+Detectaud/
   .github/workflows/ (1 files omitted)
   ai-service/
     app/
@@ -1369,4 +1369,3 @@ export const DELETE = proxyToBackend;
 ```
 ## Not included
 - omitted (budget): 31 files — see `[omitted]` in Structure
-- secret files never included: 2 (.env, keys…)
