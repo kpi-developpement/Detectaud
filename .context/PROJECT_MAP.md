@@ -1,19 +1,19 @@
 # Project: Detectaud
-_llm_extractor v3.0 · 2026-12-14 14:40 · 27 files · ~13,760 tokens_
+_llm_extractor v3.0 · 2026-12-14 15:09 · 26 files · ~13,385 tokens_
 
 > **How to read:** comments and import/using/package lines are stripped; files marked `[sig]` show signatures only: `{ … }` / `...` = body omitted; `[omitted]` = exists in the project but left out (token budget); `***` = redacted secret.
 
 ## Overview
 **Stack:** FastAPI, Python, Next.js 16, React 19, Three.js, R3F, TypeScript, Framer Motion, GSAP
-**Files:** tsx 31, css 26, java 17, py 9, ts 7, md 5, yaml 3, dockerfile 3, text 2, xml 2, json 2, bash 1, js 1
+**Files:** tsx 32, css 27, java 17, py 9, ts 8, md 5, yaml 3, dockerfile 3, text 2, xml 2, json 2, bash 1, js 1
 **Manifests:**
-- `ai-service/requirements.txt` — deps: fastapi, uvicorn, python-multipart, python-dotenv, pydantic, numpy, av, ctranslate2, faster-whisper, httpx
+- `ai-service/requirements.txt` — deps: fastapi, uvicorn, python-multipart, python-dotenv, pydantic, numpy, av, imageio-ffmpeg, ctranslate2, faster-whisper, httpx
 - `frontend/package.json` — scripts: dev=`next dev` | build=`next build` | start=`next start` | lint=`eslint` · deps: @react-three/fiber@9.8.2, framer-motion@15.0.2, gsap@3.15.1, next@16.5.1, react@19.3.1, react-dom@19.3.1, three@0.187.0 · devDeps: @types/node, @types/react, @types/react-dom, @types/three, eslint, eslint-config-next, typescript
 
 ### API endpoints
 - **DashboardAndScanController**: GET /api/overview (getOverview) · GET /api/scans (listScans) · POST /api/scans/trigger (triggerScan) · GET /api/nas/settings (getNasSettings) · PUT /api/nas/settings (updateNasSettings) · POST /api/nas/test (testNasConnection) · GET /api/nas/folders (listNasFolders) · GET /api/ai/status (getAiStatus)
 - **KeywordController**: GET /api/keywords (listAll) · POST /api/keywords (createKeyword) · POST /api/keywords/bulk (bulkAddKeywords) · PATCH /api/keywords/{id} (updateKeyword) · DELETE /api/keywords/{id} (deleteKeyword)
-- **RecordingsController**: GET /api/recordings (listRecordings) · GET /api/recordings/{id} (getRecording) · GET /api/recordings/{id}/audio (streamAudio) · PATCH /api/recordings/{id}/review (reviewRecording) · POST /api/recordings/upload (uploadAndAnalyze) · POST /api/recordings/re-evaluate (reEvaluateTranscripts) · GET /api/dataset/export.jsonl (exportAnnotatedDatasetJsonl)
+- **RecordingsController**: GET /api/recordings (listRecordings) · GET /api/recordings/folder-stats (folderStats) · POST /api/recordings/{id}/reanalyze (reanalyze) · GET /api/recordings/{id} (getRecording) · GET /api/recordings/{id}/audio (streamAudio) · PATCH /api/recordings/{id}/review (reviewRecording) · POST /api/recordings/upload (uploadAndAnalyze) · POST /api/recordings/re-evaluate (reEvaluateTranscripts) · GET /api/dataset/export.jsonl (exportAnnotatedDatasetJsonl)
 - **ai-service/app/main.py**: GET /health · GET /models/status · POST /analyze-text · POST /analyze-audio
 
 ### Front routes
@@ -57,7 +57,7 @@ Detectaud/
         repository/ (4 files omitted)
         service/
           AiClientService.java [sig]
-          ScanOrchestratorService.java [sig]
+          ScanOrchestratorService.java [omitted]
           SmbNasService.java [omitted]
         DetectaudApplication.java
       resources/ (1 files omitted)
@@ -69,7 +69,7 @@ Detectaud/
       app/
         api/[...path]/
           route.ts [sig]
-        layout.tsx
+        layout.tsx [sig]
         page.tsx
         globals.css [omitted]
       components/
@@ -78,13 +78,13 @@ Detectaud/
         audit/ (12 files omitted)
         background/ (3 files omitted)
         keywords/ (4 files omitted)
-        layout/ (8 files omitted)
+        layout/ (10 files omitted)
         nas/ (6 files omitted)
         settings/ (2 files omitted)
         table/ (4 files omitted)
         ui/ (10 files omitted)
         README.md
-      lib/ (3 files omitted)
+      lib/ (4 files omitted)
     README.md
     … +6 files omitted
   scripts/ (1 files omitted)
@@ -197,6 +197,7 @@ python-dotenv>=1.0.1
 pydantic>=2.11
 numpy>=2.3
 av>=14
+imageio-ffmpeg>=0.6.0
 ctranslate2>=4.6
 faster-whisper>=1.2.1
 httpx>=0.28.1
@@ -637,7 +638,11 @@ def _build_explanation(
 ```py
 import logging
 import os
+import shutil
+import subprocess
+import sys
 import threading
+import types
 from typing import Any, List, Tuple
 
 from .config import settings
@@ -646,6 +651,18 @@ from .schemas import TranscriptSegment
 logger = logging.getLogger("detectaud.transcriber")
 
 TARGET_SAMPLE_RATE = 16000
+
+_AV_ERROR: str | None = None
+
+def _av_usable():
+    """Return the PyAV module, or None when its native DLLs cannot be loaded."""
+    ...
+
+def _ffmpeg_exe() -> str | None:
+    ...
+
+def _decode_with_ffmpeg(file_path: str, sampling_rate: int):
+    ...
 
 def decode_audio_to_float32(file_path: str, sampling_rate: int = TARGET_SAMPLE_RATE):
     """Decode any audio file (wav/mp3/m4a/ogg/...) into a mono float32 numpy array at 16 kHz."""
@@ -836,8 +853,16 @@ public class RecordingsController {
     public List<AudioRecording> listRecordings(
             @RequestParam(required = false) String filter,
             @RequestParam(required = false) String dateFolder,
-            @RequestParam(required = false) String search
+            @RequestParam(required = false) String search,
+            @RequestParam(required = false, defaultValue = "false") boolean hideNoSpeech,
+            @RequestParam(required = false, defaultValue = "risk") String sort
     ) { … }
+
+    @GetMapping("/recordings/folder-stats")
+    public List<Map<String, Object>> folderStats() { … }
+
+    @PostMapping("/recordings/{id}/reanalyze")
+    public ResponseEntity<?> reanalyze(@PathVariable Long id) { … }
 
     @GetMapping("/recordings/{id}")
     public ResponseEntity<AudioRecording> getRecording(@PathVariable Long id) { … }
@@ -1351,60 +1376,6 @@ public class AiClientService {
 }
 ```
 
-### backend/src/main/java/com/kyntus/detectaud/service/ScanOrchestratorService.java · signatures only
-```java
-@Service
-public class ScanOrchestratorService {
-
-    private static final Logger log = LoggerFactory.getLogger(ScanOrchestratorService.class);
-
-    private final SmbNasService smbNasService;
-    private final AiClientService aiClientService;
-    private final AudioRecordingRepository recordingRepo;
-    private final ScanJobRepository scanJobRepo;
-    private final NasSettingsRepository nasSettingsRepo;
-    private final ObjectMapper objectMapper;
-
-    private final AtomicBoolean scanInProgress = new AtomicBoolean(false);
-
-    @Value("${detectaud.audio-cache-dir:./data/audio-cache}")
-    private String audioCacheDir;
-
-    @Value("${detectaud.scan.parallelism:3}")
-    private int scanParallelism;
-
-    public ScanOrchestratorService(
-            SmbNasService smbNasService,
-            AiClientService aiClientService,
-            AudioRecordingRepository recordingRepo,
-            ScanJobRepository scanJobRepo,
-            NasSettingsRepository nasSettingsRepo,
-            ObjectMapper objectMapper
-    ) { … }
-
-    @Scheduled(fixedDelay = 30000, initialDelay = 20000)
-    public void checkDailySchedule() { … }
-
-    public ScanJob startScanJob(String triggerType, String targetDateFolder, boolean forceReanalyze) { … }
-
-    private void executeScanPipeline(Long jobId, boolean forceReanalyze) { … }
-
-    private boolean processOne(SmbNasService.ScanSession session, SmbNasService.DiscoveredAudio item) throws Exception { … }
-
-    private static void fillFileInfo(AudioRecording rec, SmbNasService.DiscoveredAudio item, Path cachedAudio) { … }
-
-    public AudioRecording analyzeUploadedAudio(MultipartFile file, String dateFolder) throws Exception { … }
-
-    public int reEvaluateAllExistingTranscripts() throws Exception { … }
-
-    private void populateRecordingFromAiJson(AudioRecording rec, JsonNode ai) throws Exception { … }
-
-    private Set<String> resolveFolderFilter(String target) { … }
-
-    public boolean isScanRunning() { … }
-}
-```
-
 ### frontend/README.md
 ````md
 This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
@@ -1445,10 +1416,11 @@ The easiest way to deploy your Next.js app is to use the [Vercel Platform](https
 Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
 ````
 
-### frontend/src/app/layout.tsx
+### frontend/src/app/layout.tsx · signatures only
 ```tsx
 import type { Metadata } from "next";
 import { Geist, Geist_Mono, Instrument_Serif } from "next/font/google";
+import { THEME_BOOT_SCRIPT } from "@/lib/theme";
 import "./globals.css";
 
 const geist = Geist({ variable: "--font-geist", subsets: ["latin"] });
@@ -1466,13 +1438,7 @@ export const metadata: Metadata = {
     "Audit quotidien des enregistrements du NAS Kyntus : transcription locale et détection de fraude par mots-clés et analyse contextuelle.",
 };
 
-export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
-  return (
-    <html lang="fr" className={`${geist.variable} ${geistMono.variable} ${instrument.variable}`}>
-      <body>{children}</body>
-    </html>
-  );
-}
+export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) { … }
 ```
 
 ### frontend/src/app/page.tsx
@@ -1538,4 +1504,4 @@ Bibliothèques : `three` + `@react-three/fiber` (fond), `gsap` (entrée et compt
 Toutes les animations respectent `prefers-reduced-motion`.
 ```
 ## Not included
-- omitted (budget): 82 files — see `[omitted]` in Structure
+- omitted (budget): 86 files — see `[omitted]` in Structure
