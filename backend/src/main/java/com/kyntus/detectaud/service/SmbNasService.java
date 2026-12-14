@@ -5,6 +5,8 @@ import com.hierynomus.msfscc.FileAttributes;
 import com.hierynomus.msfscc.fileinformation.FileIdBothDirectoryInformation;
 import com.hierynomus.mssmb2.SMB2CreateDisposition;
 import com.hierynomus.mssmb2.SMB2ShareAccess;
+import com.hierynomus.mserref.NtStatus;
+import com.hierynomus.mssmb2.SMBApiException;
 import com.hierynomus.protocol.commons.EnumWithValue;
 import com.hierynomus.smbj.SMBClient;
 import com.hierynomus.smbj.SmbConfig;
@@ -86,7 +88,8 @@ public class SmbNasService {
                 return result;
             } catch (Exception ex) {
                 result.put("smbReachable", false);
-                result.put("smbError", ex.getClass().getSimpleName() + ": " + ex.getMessage());
+                result.put("smbError", ex.getMessage());
+                result.put("smbNetworkIssue", ex instanceof SmbStageException se && se.networkIssue);
                 if (!s.isAutoFallbackLocal()) {
                     result.put("activeSource", "NONE");
                     result.put("message", "Échec connexion SMB vers " + uncPath + " : " + ex.getMessage());
@@ -103,7 +106,11 @@ public class SmbNasService {
         result.put("foldersCount", localFolders.size());
         result.put("sampleFolders", localFolders.stream().limit(15).toList());
         if ("SMB".equalsIgnoreCase(s.getMode())) {
-            result.put("message", "NAS SMB (" + s.getHost() + ") hors réseau VPN actuel — bascule active sur le répertoire miroir local (" + localFolders.size() + " dossiers).");
+            boolean networkIssue = Boolean.TRUE.equals(result.get("smbNetworkIssue"));
+            String reason = networkIssue
+                    ? "NAS SMB (" + s.getHost() + ") injoignable sur le réseau (VPN/pare-feu ?)"
+                    : "NAS SMB (" + s.getHost() + ") joignable mais accès refusé — vérifier identifiants/droits ci-dessous";
+            result.put("message", reason + " — bascule active sur le répertoire miroir local (" + localFolders.size() + " dossiers).");
         } else {
             result.put("message", "Mode Répertoire Local actif (" + localFolders.size() + " dossiers détectés).");
         }
@@ -176,14 +183,10 @@ public class SmbNasService {
             NasSettingsEntity s = getSettings();
             SmbConfig config = buildSmbConfig();
             try (SMBClient client = new SMBClient(config);
-                 Connection connection = client.connect(s.getHost(), s.getPort())) {
-                AuthenticationContext auth = new AuthenticationContext(
-                        s.getUsername(),
-                        (s.getPassword() != null ? s.getPassword() : "").toCharArray(),
-                        s.getDomain() != null ? s.getDomain() : ""
-                );
-                try (Session session = connection.authenticate(auth);
-                     DiskShare share = (DiskShare) session.connectShare(s.getShareName());
+                 Connection connection = connectChecked(client, s)) {
+                AuthenticationContext auth = buildAuth(s);
+                try (Session session = authenticateChecked(connection, auth, s);
+                     DiskShare share = connectShareChecked(session, s);
                      com.hierynomus.smbj.share.File remoteFile = share.openFile(
                              item.smbInternalPath(),
                              EnumSet.of(AccessMask.GENERIC_READ),
@@ -207,14 +210,10 @@ public class SmbNasService {
         SmbConfig config = buildSmbConfig();
         List<String> folders = new ArrayList<>();
         try (SMBClient client = new SMBClient(config);
-             Connection connection = client.connect(s.getHost(), s.getPort())) {
-            AuthenticationContext auth = new AuthenticationContext(
-                    s.getUsername(),
-                    (s.getPassword() != null ? s.getPassword() : "").toCharArray(),
-                    s.getDomain() != null ? s.getDomain() : ""
-            );
-            try (Session session = connection.authenticate(auth);
-                 DiskShare share = (DiskShare) session.connectShare(s.getShareName())) {
+             Connection connection = connectChecked(client, s)) {
+            AuthenticationContext auth = buildAuth(s);
+            try (Session session = authenticateChecked(connection, auth, s);
+                 DiskShare share = connectShareChecked(session, s)) {
                 String base = normalizeSmbPath(s.getBasePath());
                 for (FileIdBothDirectoryInformation info : share.list(base)) {
                     String name = info.getFileName();
@@ -236,14 +235,10 @@ public class SmbNasService {
         SmbConfig config = buildSmbConfig();
         List<DiscoveredAudio> discovered = new ArrayList<>();
         try (SMBClient client = new SMBClient(config);
-             Connection connection = client.connect(s.getHost(), s.getPort())) {
-            AuthenticationContext auth = new AuthenticationContext(
-                    s.getUsername(),
-                    (s.getPassword() != null ? s.getPassword() : "").toCharArray(),
-                    s.getDomain() != null ? s.getDomain() : ""
-            );
-            try (Session session = connection.authenticate(auth);
-                 DiskShare share = (DiskShare) session.connectShare(s.getShareName())) {
+             Connection connection = connectChecked(client, s)) {
+            AuthenticationContext auth = buildAuth(s);
+            try (Session session = authenticateChecked(connection, auth, s);
+                 DiskShare share = connectShareChecked(session, s)) {
                 String base = normalizeSmbPath(s.getBasePath());
                 for (FileIdBothDirectoryInformation entry : share.list(base)) {
                     String name = entry.getFileName();
@@ -363,6 +358,89 @@ public class SmbNasService {
             }
         }
         return out;
+    }
+
+    /** Error raised at a precise SMB stage with an actionable French message. */
+    static final class SmbStageException extends IOException {
+        final boolean networkIssue;
+        SmbStageException(String msg, boolean networkIssue, Throwable cause) {
+            super(msg, cause);
+            this.networkIssue = networkIssue;
+        }
+    }
+
+    /**
+     * Accepts "user", "DOMAINE\\user" or "user@domaine". An explicit domain field wins.
+     */
+    private AuthenticationContext buildAuth(NasSettingsEntity s) throws SmbStageException {
+        String user = s.getUsername() == null ? "" : s.getUsername().trim();
+        String domain = s.getDomain() == null ? "" : s.getDomain().trim();
+        int bs = user.indexOf('\\');
+        int at = user.indexOf('@');
+        if (bs > 0) {
+            if (domain.isEmpty()) domain = user.substring(0, bs);
+            user = user.substring(bs + 1);
+        } else if (at > 0) {
+            if (domain.isEmpty()) domain = user.substring(at + 1);
+            user = user.substring(0, at);
+        }
+        String pwd = s.getPassword() == null ? "" : s.getPassword();
+        if (user.isEmpty()) {
+            throw new SmbStageException("Aucun utilisateur SMB configuré (NAS_USERNAME).", false, null);
+        }
+        if (pwd.isEmpty()) {
+            throw new SmbStageException("Mot de passe SMB vide pour '" + user
+                    + "' : renseignez NAS_PASSWORD dans .env (ou via Paramètres) puis relancez le backend.", false, null);
+        }
+        return new AuthenticationContext(user, pwd.toCharArray(), domain);
+    }
+
+    private Connection connectChecked(SMBClient client, NasSettingsEntity s) throws SmbStageException {
+        try {
+            return client.connect(s.getHost(), s.getPort());
+        } catch (Exception ex) {
+            throw new SmbStageException("Hôte " + s.getHost() + ":" + s.getPort()
+                    + " injoignable depuis le serveur Detectaud (VPN, DNS ou pare-feu port 445) : " + ex.getMessage(), true, ex);
+        }
+    }
+
+    private Session authenticateChecked(Connection connection, AuthenticationContext auth, NasSettingsEntity s) throws SmbStageException {
+        String who = (auth.getDomain() == null || auth.getDomain().isEmpty() ? "" : auth.getDomain() + "\\") + auth.getUsername();
+        Session session;
+        try {
+            session = connection.authenticate(auth);
+        } catch (Exception ex) {
+            throw new SmbStageException("Authentification refusée pour '" + who
+                    + "' (mot de passe incorrect, compte verrouillé ou domaine manquant — essayez NAS_DOMAIN ou NAS_USERNAME=DOMAINE\\IA_Agent) : "
+                    + ex.getMessage(), false, ex);
+        }
+        if (session.getSessionContext().isGuest() || session.getSessionContext().isAnonymous()) {
+            try { session.close(); } catch (Exception ignored) { }
+            throw new SmbStageException("Le NAS n'a pas reconnu le compte '" + who
+                    + "' et l'a connecté en invité/anonyme : identifiants ou domaine incorrects (NAS_DOMAIN / NAS_USERNAME=DOMAINE\\IA_Agent).", false, null);
+        }
+        return session;
+    }
+
+    private DiskShare connectShareChecked(Session session, NasSettingsEntity s) throws SmbStageException {
+        String who = session.getAuthenticationContext().getUsername();
+        try {
+            return (DiskShare) session.connectShare(s.getShareName());
+        } catch (SMBApiException ex) {
+            NtStatus st = ex.getStatus();
+            if (st == NtStatus.STATUS_ACCESS_DENIED) {
+                throw new SmbStageException("Connexion au NAS OK et compte '" + who + "' authentifié, mais ce compte n'a PAS les droits sur le partage \\\\"
+                        + s.getHost() + "\\" + s.getShareName()
+                        + " : demandez à l'admin NAS d'ajouter '" + who + "' en lecture sur ce partage (permissions de partage ET NTFS). [" + st + "]", false, ex);
+            }
+            if (st == NtStatus.STATUS_BAD_NETWORK_NAME) {
+                throw new SmbStageException("Le partage '" + s.getShareName() + "' n'existe pas sur " + s.getHost()
+                        + " (vérifier NAS_SHARE, sans sous-dossier). [" + st + "]", false, ex);
+            }
+            throw new SmbStageException("Échec ouverture du partage " + s.getShareName() + " : " + ex.getMessage(), false, ex);
+        } catch (Exception ex) {
+            throw new SmbStageException("Échec ouverture du partage " + s.getShareName() + " : " + ex.getMessage(), false, ex);
+        }
     }
 
     private SmbConfig buildSmbConfig() {
