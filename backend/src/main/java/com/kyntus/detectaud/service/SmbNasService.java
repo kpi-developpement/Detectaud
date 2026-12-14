@@ -7,6 +7,7 @@ import com.hierynomus.mssmb2.SMB2CreateDisposition;
 import com.hierynomus.mssmb2.SMB2ShareAccess;
 import com.hierynomus.mserref.NtStatus;
 import com.hierynomus.mssmb2.SMBApiException;
+import com.hierynomus.mssmb2.SMB2Dialect;
 import com.hierynomus.protocol.commons.EnumWithValue;
 import com.hierynomus.smbj.SMBClient;
 import com.hierynomus.smbj.SmbConfig;
@@ -348,6 +349,7 @@ public class SmbNasService {
     static final class SmbStageException extends IOException {
         final boolean networkIssue;
         boolean shareAccessDenied;
+        boolean retryable;
         SmbStageException(String msg, boolean networkIssue, Throwable cause) {
             super(msg, cause);
             this.networkIssue = networkIssue;
@@ -395,10 +397,23 @@ public class SmbNasService {
         Session session;
         try {
             session = connection.authenticate(auth);
-        } catch (Exception ex) {
+        } catch (SMBApiException ex) {
+            NtStatus st = ex.getStatus();
+            if (st == NtStatus.STATUS_ACCESS_DENIED) {
+                // Serveurs exigeant le chiffrement : refus dès la session pour un client non chiffré
+                SmbStageException e = new SmbStageException("Session refusée pour '" + who
+                        + "' (ACCESS_DENIED : chiffrement SMB3 exigé ou compte non autorisé sur ce serveur)", false, ex);
+                e.retryable = true;
+                throw e;
+            }
             throw new SmbStageException("Authentification refusée pour '" + who
                     + "' (mot de passe incorrect, compte verrouillé ou domaine manquant — essayez NAS_DOMAIN ou NAS_USERNAME=DOMAINE\\IA_Agent) : "
                     + ex.getMessage(), false, ex);
+        } catch (Exception ex) {
+            SmbStageException e = new SmbStageException("Le NAS ne répond pas pendant l'authentification de '" + who + "' ("
+                    + describe(ex) + ")", false, ex);
+            e.retryable = true;
+            throw e;
         }
         if (session.getSessionContext().isGuest() || session.getSessionContext().isAnonymous()) {
             try { session.close(); } catch (Exception ignored) { }
@@ -419,15 +434,20 @@ public class SmbNasService {
                         + s.getHost() + "\\" + s.getShareName()
                         + " : demandez à l'admin NAS d'ajouter '" + who + "' en lecture sur ce partage (permissions de partage ET NTFS). [" + st + "]", false, ex);
                 denied.shareAccessDenied = true;
+                denied.retryable = true;
                 throw denied;
             }
             if (st == NtStatus.STATUS_BAD_NETWORK_NAME) {
                 throw new SmbStageException("Le partage '" + s.getShareName() + "' n'existe pas sur " + s.getHost()
                         + " (vérifier NAS_SHARE, sans sous-dossier). [" + st + "]", false, ex);
             }
-            throw new SmbStageException("Échec ouverture du partage " + s.getShareName() + " : " + ex.getMessage(), false, ex);
+            SmbStageException e = new SmbStageException("Échec ouverture du partage " + s.getShareName() + " : " + describe(ex), false, ex);
+            e.retryable = true;
+            throw e;
         } catch (Exception ex) {
-            throw new SmbStageException("Échec ouverture du partage " + s.getShareName() + " : " + ex.getMessage(), false, ex);
+            SmbStageException e = new SmbStageException("Échec ouverture du partage " + s.getShareName() + " : " + describe(ex), false, ex);
+            e.retryable = true;
+            throw e;
         }
     }
 
@@ -455,45 +475,96 @@ public class SmbNasService {
      * unencrypted clients with STATUS_ACCESS_DENIED at tree-connect, so on that error we retry
      * once with SMB3 encryption before reporting a permissions problem.
      */
+    /** One way of talking to the NAS: encryption on/off and an optional dialect cap. */
+    private record SmbStrategy(String label, boolean encrypt, SMB2Dialect[] dialects) {}
+
+    private static final List<SmbStrategy> STRATEGIES = List.of(
+            new SmbStrategy("SMB standard", false, null),
+            new SmbStrategy("SMB3 chiffré", true, null),
+            new SmbStrategy("SMB 3.0.2 chiffré (AES-CCM)", true, new SMB2Dialect[]{SMB2Dialect.SMB_3_0_2, SMB2Dialect.SMB_3_0}),
+            new SmbStrategy("SMB 2.1 (sans chiffrement)", false, new SMB2Dialect[]{SMB2Dialect.SMB_2_1, SMB2Dialect.SMB_2_0_2})
+    );
+
+    /**
+     * Opens the configured share and proves it is usable by reading the base folder.
+     * Tries several strategies: Windows shares with "Chiffrer l'accès aux données" reject
+     * unencrypted clients (ACCESS_DENIED), and some servers hang on a given dialect/cipher
+     * (TimeoutException). Credential errors stop immediately: retrying would only lock the account.
+     */
+    /** Last strategy that worked, tried first next time (avoids 4 attempts per downloaded file). */
+    private volatile SmbStrategy preferredStrategy;
+
     private SmbHandle openShare(NasSettingsEntity s) throws SmbStageException {
-        try {
-            return openShare(s, false);
-        } catch (SmbStageException ex) {
-            if (!ex.shareAccessDenied) throw ex;
-            log.info("Tree-connect refusé sans chiffrement sur {}\\{}, nouvel essai avec chiffrement SMB3.", s.getHost(), s.getShareName());
+        List<String> attempts = new ArrayList<>();
+        SmbStageException last = null;
+        List<SmbStrategy> order = new ArrayList<>(STRATEGIES);
+        SmbStrategy preferred = preferredStrategy;
+        if (preferred != null) { order.remove(preferred); order.add(0, preferred); }
+        for (SmbStrategy st : order) {
             try {
-                return openShare(s, true);
-            } catch (SmbStageException ex2) {
-                throw ex2.shareAccessDenied
-                        ? new SmbStageException(ex.getMessage() + " (essayé aussi avec chiffrement SMB3)", false, ex2)
-                        : ex2;
+                SmbHandle h = openShare(s, st);
+                preferredStrategy = st;
+                if (!attempts.isEmpty()) {
+                    log.info("Connexion NAS OK via '{}' après échecs : {}", st.label(), attempts);
+                }
+                return h;
+            } catch (SmbStageException ex) {
+                if (!ex.retryable) throw ex;
+                last = ex;
+                attempts.add(st.label() + " → " + ex.getMessage());
+                log.warn("Stratégie SMB '{}' échouée : {}", st.label(), ex.getMessage());
             }
         }
+        throw new SmbStageException("Toutes les stratégies SMB ont échoué :\n - " + String.join("\n - ", attempts), false, last);
     }
 
-    private SmbHandle openShare(NasSettingsEntity s, boolean encrypt) throws SmbStageException {
+    private SmbHandle openShare(NasSettingsEntity s, SmbStrategy st) throws SmbStageException {
         AuthenticationContext auth = buildAuth(s);
-        SMBClient client = new SMBClient(buildSmbConfig(encrypt));
+        SMBClient client = new SMBClient(buildSmbConfig(st));
         Connection connection = null;
         Session session = null;
+        DiskShare share = null;
         try {
             connection = connectChecked(client, s);
             session = authenticateChecked(connection, auth, s);
-            DiskShare share = connectShareChecked(session, s);
-            return new SmbHandle(client, connection, session, share, encrypt);
+            share = connectShareChecked(session, s);
+            String base = normalizeSmbPath(s.getBasePath());
+            try {
+                if (!base.isEmpty() && !share.folderExists(base)) {
+                    throw new SmbStageException("Partage ouvert mais le dossier '" + base + "' est introuvable dans "
+                            + s.getShareName() + " (vérifier NAS_BASE_PATH).", false, null);
+                }
+            } catch (SmbStageException e) {
+                throw e;
+            } catch (Exception e) {
+                SmbStageException ex = new SmbStageException("Partage ouvert, mais la lecture de '" + base + "' a échoué ("
+                        + describe(e) + ")", false, e);
+                ex.retryable = true;
+                throw ex;
+            }
+            return new SmbHandle(client, connection, session, share, st.encrypt());
         } catch (SmbStageException ex) {
-            new SmbHandle(client, connection, session, null, encrypt).close();
+            new SmbHandle(client, connection, session, share, st.encrypt()).close();
             throw ex;
         }
     }
 
-    private SmbConfig buildSmbConfig(boolean encrypt) {
-        return SmbConfig.builder()
-                .withEncryptData(encrypt)
-                .withTimeout(8, TimeUnit.SECONDS)
-                .withSoTimeout(12, TimeUnit.SECONDS)
-                .withMultiProtocolNegotiate(true)
-                .build();
+    /** Unwraps smbj's nested Transport/Execution exceptions into a readable root cause. */
+    private static String describe(Throwable t) {
+        Throwable root = t;
+        while (root.getCause() != null && root.getCause() != root) root = root.getCause();
+        String msg = root.getMessage();
+        return root.getClass().getSimpleName() + (msg != null ? ": " + msg : "");
+    }
+
+    private SmbConfig buildSmbConfig(SmbStrategy st) {
+        SmbConfig.Builder b = SmbConfig.builder()
+                .withEncryptData(st.encrypt())
+                .withTimeout(30, TimeUnit.SECONDS)
+                .withSoTimeout(45, TimeUnit.SECONDS)
+                .withMultiProtocolNegotiate(true);
+        if (st.dialects() != null) b.withDialects(st.dialects());
+        return b.build();
     }
 
     public static boolean isAudioFile(String filename) {
