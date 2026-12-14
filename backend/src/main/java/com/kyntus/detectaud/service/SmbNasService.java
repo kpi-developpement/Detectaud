@@ -181,23 +181,17 @@ public class SmbNasService {
 
         if ("NAS_SMB".equals(item.sourceType())) {
             NasSettingsEntity s = getSettings();
-            SmbConfig config = buildSmbConfig();
-            try (SMBClient client = new SMBClient(config);
-                 Connection connection = connectChecked(client, s)) {
-                AuthenticationContext auth = buildAuth(s);
-                try (Session session = authenticateChecked(connection, auth, s);
-                     DiskShare share = connectShareChecked(session, s);
-                     com.hierynomus.smbj.share.File remoteFile = share.openFile(
-                             item.smbInternalPath(),
-                             EnumSet.of(AccessMask.GENERIC_READ),
-                             null,
-                             SMB2ShareAccess.ALL,
-                             SMB2CreateDisposition.FILE_OPEN,
-                             null
-                     );
-                     InputStream is = remoteFile.getInputStream()) {
-                    Files.copy(is, target, StandardCopyOption.REPLACE_EXISTING);
-                }
+            try (SmbHandle h = openShare(s);
+                 com.hierynomus.smbj.share.File remoteFile = h.share.openFile(
+                         item.smbInternalPath(),
+                         EnumSet.of(AccessMask.GENERIC_READ),
+                         null,
+                         SMB2ShareAccess.ALL,
+                         SMB2CreateDisposition.FILE_OPEN,
+                         null
+                 );
+                 InputStream is = remoteFile.getInputStream()) {
+                Files.copy(is, target, StandardCopyOption.REPLACE_EXISTING);
             }
             return target;
         } else {
@@ -207,23 +201,18 @@ public class SmbNasService {
     }
 
     private List<String> listSmbDateFolders(NasSettingsEntity s) throws IOException {
-        SmbConfig config = buildSmbConfig();
         List<String> folders = new ArrayList<>();
-        try (SMBClient client = new SMBClient(config);
-             Connection connection = connectChecked(client, s)) {
-            AuthenticationContext auth = buildAuth(s);
-            try (Session session = authenticateChecked(connection, auth, s);
-                 DiskShare share = connectShareChecked(session, s)) {
-                String base = normalizeSmbPath(s.getBasePath());
-                for (FileIdBothDirectoryInformation info : share.list(base)) {
-                    String name = info.getFileName();
-                    if (".".equals(name) || "..".equals(name)) continue;
-                    boolean isDir = EnumWithValue.EnumUtils.isSet(
-                            info.getFileAttributes(), FileAttributes.FILE_ATTRIBUTE_DIRECTORY
-                    );
-                    if (isDir) {
-                        folders.add(name);
-                    }
+        try (SmbHandle h = openShare(s)) {
+            DiskShare share = h.share;
+            String base = normalizeSmbPath(s.getBasePath());
+            for (FileIdBothDirectoryInformation info : share.list(base)) {
+                String name = info.getFileName();
+                if (".".equals(name) || "..".equals(name)) continue;
+                boolean isDir = EnumWithValue.EnumUtils.isSet(
+                        info.getFileAttributes(), FileAttributes.FILE_ATTRIBUTE_DIRECTORY
+                );
+                if (isDir) {
+                    folders.add(name);
                 }
             }
         }
@@ -232,35 +221,30 @@ public class SmbNasService {
     }
 
     private List<DiscoveredAudio> discoverSmbAudioFiles(NasSettingsEntity s, Set<String> filterDateFolders) throws IOException {
-        SmbConfig config = buildSmbConfig();
         List<DiscoveredAudio> discovered = new ArrayList<>();
-        try (SMBClient client = new SMBClient(config);
-             Connection connection = connectChecked(client, s)) {
-            AuthenticationContext auth = buildAuth(s);
-            try (Session session = authenticateChecked(connection, auth, s);
-                 DiskShare share = connectShareChecked(session, s)) {
-                String base = normalizeSmbPath(s.getBasePath());
-                for (FileIdBothDirectoryInformation entry : share.list(base)) {
-                    String name = entry.getFileName();
-                    if (".".equals(name) || "..".equals(name)) continue;
-                    boolean isDir = EnumWithValue.EnumUtils.isSet(
-                            entry.getFileAttributes(), FileAttributes.FILE_ATTRIBUTE_DIRECTORY
-                    );
-                    String entryPath = base.isEmpty() ? name : base + "\\" + name;
+        try (SmbHandle h = openShare(s)) {
+            DiskShare share = h.share;
+            String base = normalizeSmbPath(s.getBasePath());
+            for (FileIdBothDirectoryInformation entry : share.list(base)) {
+                String name = entry.getFileName();
+                if (".".equals(name) || "..".equals(name)) continue;
+                boolean isDir = EnumWithValue.EnumUtils.isSet(
+                        entry.getFileAttributes(), FileAttributes.FILE_ATTRIBUTE_DIRECTORY
+                );
+                String entryPath = base.isEmpty() ? name : base + "\\" + name;
 
-                    if (isDir) {
-                        if (filterDateFolders != null && !filterDateFolders.isEmpty() && !filterDateFolders.contains(name)) {
-                            continue;
-                        }
-                        collectSmbFilesRecursive(share, s, name, entryPath, discovered, 0);
-                    } else if (isAudioFile(name) && (filterDateFolders == null || filterDateFolders.isEmpty())) {
-                        Instant mtime = entry.getChangeTime() != null ? entry.getChangeTime().toInstant() : Instant.now();
-                        String remoteUri = String.format("smb://%s/%s/%s", s.getHost(), s.getShareName(), entryPath.replace('\\', '/'));
-                        discovered.add(new DiscoveredAudio(
-                                name, "ROOT", remoteUri, "NAS_SMB",
-                                entry.getEndOfFile(), mtime, entryPath, null
-                        ));
+                if (isDir) {
+                    if (filterDateFolders != null && !filterDateFolders.isEmpty() && !filterDateFolders.contains(name)) {
+                        continue;
                     }
+                    collectSmbFilesRecursive(share, s, name, entryPath, discovered, 0);
+                } else if (isAudioFile(name) && (filterDateFolders == null || filterDateFolders.isEmpty())) {
+                    Instant mtime = entry.getChangeTime() != null ? entry.getChangeTime().toInstant() : Instant.now();
+                    String remoteUri = String.format("smb://%s/%s/%s", s.getHost(), s.getShareName(), entryPath.replace('\\', '/'));
+                    discovered.add(new DiscoveredAudio(
+                            name, "ROOT", remoteUri, "NAS_SMB",
+                            entry.getEndOfFile(), mtime, entryPath, null
+                    ));
                 }
             }
         }
@@ -363,6 +347,7 @@ public class SmbNasService {
     /** Error raised at a precise SMB stage with an actionable French message. */
     static final class SmbStageException extends IOException {
         final boolean networkIssue;
+        boolean shareAccessDenied;
         SmbStageException(String msg, boolean networkIssue, Throwable cause) {
             super(msg, cause);
             this.networkIssue = networkIssue;
@@ -384,6 +369,7 @@ public class SmbNasService {
             if (domain.isEmpty()) domain = user.substring(at + 1);
             user = user.substring(0, at);
         }
+        if (".".equals(domain)) domain = ""; // ".\\user" (compte local) non supporté en NTLM : domaine vide
         String pwd = s.getPassword() == null ? "" : s.getPassword();
         if (user.isEmpty()) {
             throw new SmbStageException("Aucun utilisateur SMB configuré (NAS_USERNAME).", false, null);
@@ -429,9 +415,11 @@ public class SmbNasService {
         } catch (SMBApiException ex) {
             NtStatus st = ex.getStatus();
             if (st == NtStatus.STATUS_ACCESS_DENIED) {
-                throw new SmbStageException("Connexion au NAS OK et compte '" + who + "' authentifié, mais ce compte n'a PAS les droits sur le partage \\\\"
+                SmbStageException denied = new SmbStageException("Connexion au NAS OK et compte '" + who + "' authentifié, mais ce compte n'a PAS les droits sur le partage \\\\"
                         + s.getHost() + "\\" + s.getShareName()
                         + " : demandez à l'admin NAS d'ajouter '" + who + "' en lecture sur ce partage (permissions de partage ET NTFS). [" + st + "]", false, ex);
+                denied.shareAccessDenied = true;
+                throw denied;
             }
             if (st == NtStatus.STATUS_BAD_NETWORK_NAME) {
                 throw new SmbStageException("Le partage '" + s.getShareName() + "' n'existe pas sur " + s.getHost()
@@ -443,8 +431,65 @@ public class SmbNasService {
         }
     }
 
-    private SmbConfig buildSmbConfig() {
+    /** Holds every SMB resource needed to work on the share; closes them in reverse order. */
+    static final class SmbHandle implements AutoCloseable {
+        final SMBClient client;
+        final Connection connection;
+        final Session session;
+        final DiskShare share;
+        final boolean encrypted;
+        SmbHandle(SMBClient client, Connection connection, Session session, DiskShare share, boolean encrypted) {
+            this.client = client; this.connection = connection; this.session = session; this.share = share; this.encrypted = encrypted;
+        }
+        @Override
+        public void close() {
+            for (AutoCloseable c : new AutoCloseable[]{share, session, connection, client}) {
+                if (c == null) continue;
+                try { c.close(); } catch (Exception ignored) { }
+            }
+        }
+    }
+
+    /**
+     * Opens the configured share. Windows shares with "Chiffrer l'accès aux données" reject
+     * unencrypted clients with STATUS_ACCESS_DENIED at tree-connect, so on that error we retry
+     * once with SMB3 encryption before reporting a permissions problem.
+     */
+    private SmbHandle openShare(NasSettingsEntity s) throws SmbStageException {
+        try {
+            return openShare(s, false);
+        } catch (SmbStageException ex) {
+            if (!ex.shareAccessDenied) throw ex;
+            log.info("Tree-connect refusé sans chiffrement sur {}\\{}, nouvel essai avec chiffrement SMB3.", s.getHost(), s.getShareName());
+            try {
+                return openShare(s, true);
+            } catch (SmbStageException ex2) {
+                throw ex2.shareAccessDenied
+                        ? new SmbStageException(ex.getMessage() + " (essayé aussi avec chiffrement SMB3)", false, ex2)
+                        : ex2;
+            }
+        }
+    }
+
+    private SmbHandle openShare(NasSettingsEntity s, boolean encrypt) throws SmbStageException {
+        AuthenticationContext auth = buildAuth(s);
+        SMBClient client = new SMBClient(buildSmbConfig(encrypt));
+        Connection connection = null;
+        Session session = null;
+        try {
+            connection = connectChecked(client, s);
+            session = authenticateChecked(connection, auth, s);
+            DiskShare share = connectShareChecked(session, s);
+            return new SmbHandle(client, connection, session, share, encrypt);
+        } catch (SmbStageException ex) {
+            new SmbHandle(client, connection, session, null, encrypt).close();
+            throw ex;
+        }
+    }
+
+    private SmbConfig buildSmbConfig(boolean encrypt) {
         return SmbConfig.builder()
+                .withEncryptData(encrypt)
                 .withTimeout(8, TimeUnit.SECONDS)
                 .withSoTimeout(12, TimeUnit.SECONDS)
                 .withMultiProtocolNegotiate(true)
