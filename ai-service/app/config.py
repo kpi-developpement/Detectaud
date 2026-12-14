@@ -29,6 +29,16 @@ class Settings:
     WHISPER_DOWNLOAD_ROOT: str = _resolve_dir(os.getenv("WHISPER_DOWNLOAD_ROOT", "models/whisper"))
     DEFAULT_LANGUAGE: str = os.getenv("DEFAULT_LANGUAGE", "fr")
 
+    # --- Performance ---
+    # Transcriptions run in parallel (one per worker). Match SCAN_PARALLELISM on the backend.
+    WHISPER_NUM_WORKERS: int = max(1, int(os.getenv("WHISPER_NUM_WORKERS", "3")))
+    # CPU threads per worker (0 = auto: cores / workers).
+    WHISPER_CPU_THREADS: int = int(os.getenv("WHISPER_CPU_THREADS", "0"))
+    # 1 = greedy (fastest), 5 = most accurate. 2 is a good speed/accuracy trade-off for keywords.
+    WHISPER_BEAM_SIZE: int = max(1, int(os.getenv("WHISPER_BEAM_SIZE", "2")))
+    # GPU only: batched inference (huge speed-up on CUDA). 0 disables.
+    WHISPER_BATCH_SIZE: int = int(os.getenv("WHISPER_BATCH_SIZE", "8"))
+
     # Optional self-hosted custom fine-tuned CamemBERT model directory
     CUSTOM_CAMEMBERT_MODEL_DIR: str = _resolve_dir(
         os.getenv("CUSTOM_CAMEMBERT_MODEL_DIR", "models/kyntus-fraud-camembert")

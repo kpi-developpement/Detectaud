@@ -6,6 +6,7 @@ from typing import List, Optional
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.concurrency import run_in_threadpool
 
 from .config import settings
 from .keyword_engine import get_default_keywords, scan_keywords_in_segments
@@ -121,7 +122,9 @@ async def analyze_audio(
             tmp_path = tmp.name
 
         logger.info("Transcribing audio '%s' (%d bytes)", file.filename, len(content))
-        transcript, duration_sec, lang, segments = transcriber.transcribe_file(tmp_path)
+        # Run the CPU/GPU-bound transcription off the event loop so several audios are
+        # transcribed in parallel (one per Whisper worker) instead of one at a time.
+        transcript, duration_sec, lang, segments = await run_in_threadpool(transcriber.transcribe_file, tmp_path)
 
         kw_matches = scan_keywords_in_segments(
             transcript=transcript,

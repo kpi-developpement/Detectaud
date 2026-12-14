@@ -52,6 +52,7 @@ class LocalWhisperTranscriber:
 
     def __init__(self) -> None:
         self._model: Any = None
+        self._batched: Any = None
         self._lock = threading.Lock()
         self.active_device: str = "cpu"
         self.model_size: str = settings.WHISPER_MODEL_SIZE
@@ -92,12 +93,16 @@ class LocalWhisperTranscriber:
                 device,
                 compute_type,
             )
+            workers = settings.WHISPER_NUM_WORKERS
+            cpu_threads = settings.WHISPER_CPU_THREADS or max(1, (os.cpu_count() or 4) // workers)
             try:
                 self._model = WhisperModel(
                     self.model_size,
                     device=device,
                     compute_type=compute_type,
                     download_root=settings.WHISPER_DOWNLOAD_ROOT,
+                    num_workers=workers,
+                    cpu_threads=cpu_threads,
                 )
                 self.active_device = device
             except Exception as exc:
@@ -107,8 +112,22 @@ class LocalWhisperTranscriber:
                     device="cpu",
                     compute_type="int8",
                     download_root=settings.WHISPER_DOWNLOAD_ROOT,
+                    num_workers=workers,
+                    cpu_threads=cpu_threads,
                 )
                 self.active_device = "cpu"
+
+            if self.active_device == "cuda" and settings.WHISPER_BATCH_SIZE > 0:
+                try:
+                    from faster_whisper import BatchedInferencePipeline
+
+                    self._batched = BatchedInferencePipeline(model=self._model)
+                except Exception as exc:  # older faster-whisper
+                    logger.info("Batched inference unavailable (%s)", exc)
+            logger.info(
+                "Whisper ready: workers=%d cpu_threads=%d beam=%d batched=%s",
+                workers, cpu_threads, settings.WHISPER_BEAM_SIZE, self._batched is not None,
+            )
 
             self.last_error = None
             return self._model
@@ -120,14 +139,17 @@ class LocalWhisperTranscriber:
         if len(audio) == 0:
             return "", 0.0, settings.DEFAULT_LANGUAGE, []
 
-        segments_gen, info = model.transcribe(
-            audio,
+        common = dict(
             language=settings.DEFAULT_LANGUAGE,
-            beam_size=4,
+            beam_size=settings.WHISPER_BEAM_SIZE,
             vad_filter=True,
             vad_parameters={"min_silence_duration_ms": 350},
             condition_on_previous_text=False,
         )
+        if self._batched is not None:
+            segments_gen, info = self._batched.transcribe(audio, batch_size=settings.WHISPER_BATCH_SIZE, **common)
+        else:
+            segments_gen, info = model.transcribe(audio, **common)
 
         segments_out: List[TranscriptSegment] = []
         full_parts: List[str] = []
@@ -155,6 +177,9 @@ class LocalWhisperTranscriber:
             "model_size": self.model_size,
             "device": self.active_device if self._model else settings.WHISPER_DEVICE,
             "compute_type": settings.WHISPER_COMPUTE_TYPE,
+            "num_workers": settings.WHISPER_NUM_WORKERS,
+            "beam_size": settings.WHISPER_BEAM_SIZE,
+            "batched": self._batched is not None,
             "mode": "100% Local On-Premise (faster-whisper)",
             "last_error": self.last_error,
         }

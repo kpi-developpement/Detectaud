@@ -12,6 +12,10 @@ public interface AudioRecordingRepository extends JpaRepository<AudioRecording, 
     Optional<AudioRecording> findByRemotePath(String remotePath);
     boolean existsByRemotePath(String remotePath);
 
+    /** Remote paths already analyzed successfully (one query instead of one per file during a scan). */
+    @Query("SELECT r.remotePath FROM AudioRecording r WHERE r.verdict IS NULL OR r.verdict <> 'ERROR'")
+    List<String> findAnalyzedRemotePaths();
+
     long countByFraudDetectedTrue();
     long countByVerdict(String verdict);
     long countByReviewStatus(String reviewStatus);
