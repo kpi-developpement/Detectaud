@@ -55,6 +55,8 @@ public class DashboardAndScanController {
         long keywordAlerts = recordingRepo.countByVerdict("FRAUD_ALERT");
         long suspectAi = recordingRepo.countByVerdict("SUSPECT_AI");
         long clean = recordingRepo.countByVerdict("CLEAN");
+        long errors = recordingRepo.countByVerdict("ERROR");
+        long noSpeech = recordingRepo.countByVerdict("NO_SPEECH");
         long pendingReview = recordingRepo.countByFraudDetectedTrueAndReviewStatus("PENDING");
         long confirmedFraud = recordingRepo.countByReviewStatus("CONFIRMED_FRAUD");
         long falsePositives = recordingRepo.countByReviewStatus("FALSE_POSITIVE");
@@ -64,6 +66,8 @@ public class DashboardAndScanController {
         res.put("keywordAlerts", keywordAlerts);
         res.put("suspectAiAlerts", suspectAi);
         res.put("cleanRecordings", clean);
+        res.put("errorRecordings", errors);
+        res.put("noSpeechRecordings", noSpeech);
         res.put("pendingReview", pendingReview);
         res.put("confirmedFraud", confirmedFraud);
         res.put("falsePositives", falsePositives);

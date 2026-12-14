@@ -124,7 +124,36 @@ async def analyze_audio(
         logger.info("Transcribing audio '%s' (%d bytes)", file.filename, len(content))
         # Run the CPU/GPU-bound transcription off the event loop so several audios are
         # transcribed in parallel (one per Whisper worker) instead of one at a time.
-        transcript, duration_sec, lang, segments = await run_in_threadpool(transcriber.transcribe_file, tmp_path)
+        try:
+            transcript, duration_sec, lang, segments = await run_in_threadpool(transcriber.transcribe_file, tmp_path)
+        except Exception as exc:
+            logger.exception("Transcription failed for '%s'", file.filename)
+            # Return the real cause so the backend can store and display it
+            raise HTTPException(
+                status_code=500,
+                detail=f"Transcription impossible ({type(exc).__name__}): {exc}",
+            ) from exc
+
+        if not transcript.strip():
+            # Ringing, empty voicemail or silence: nothing was said, so nothing to audit
+            return FraudAnalysisResponse(
+                transcript="",
+                language=lang,
+                duration_sec=duration_sec,
+                segments=[],
+                fraud_detected=False,
+                verdict="NO_SPEECH",
+                risk_score=0,
+                keyword_matches=[],
+                matched_liste_1_count=0,
+                matched_liste_2_count=0,
+                semantic_score=0,
+                semantic_categories=[],
+                semantic_signals=[],
+                ai_explanation="Aucune parole détectée : sonnerie, messagerie vide ou silence.",
+                potential_false_positive_hint=False,
+                engine_used="local-hybrid-fr-v1",
+            )
 
         kw_matches = scan_keywords_in_segments(
             transcript=transcript,

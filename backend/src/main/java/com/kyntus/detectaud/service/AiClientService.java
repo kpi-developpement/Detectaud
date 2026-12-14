@@ -57,7 +57,22 @@ public class AiClientService {
         HttpEntity<MultiValueMap<String, Object>> requestEntity = new HttpEntity<>(body, headers);
         String endpoint = aiServiceUrl.replaceAll("/+$", "") + "/analyze-audio";
 
-        ResponseEntity<String> response = restTemplate.postForEntity(endpoint, requestEntity, String.class);
+        ResponseEntity<String> response;
+        try {
+            response = restTemplate.postForEntity(endpoint, requestEntity, String.class);
+        } catch (org.springframework.web.client.HttpStatusCodeException httpEx) {
+            // Surface FastAPI's {"detail": "..."} instead of a generic "500 Internal Server Error"
+            String detail = httpEx.getResponseBodyAsString();
+            try {
+                JsonNode n = objectMapper.readTree(detail);
+                if (n.hasNonNull("detail")) detail = n.get("detail").asText();
+            } catch (Exception ignored) {
+                // body was not JSON
+            }
+            throw new IllegalStateException("Service IA (" + httpEx.getStatusCode().value() + ") : " + detail, httpEx);
+        } catch (org.springframework.web.client.ResourceAccessException netEx) {
+            throw new IllegalStateException("Service IA injoignable sur " + aiServiceUrl + " : " + netEx.getMessage(), netEx);
+        }
         if (!response.getStatusCode().is2xxSuccessful() || response.getBody() == null) {
             throw new IllegalStateException("FastAPI returned non-200 response: " + response.getStatusCode());
         }

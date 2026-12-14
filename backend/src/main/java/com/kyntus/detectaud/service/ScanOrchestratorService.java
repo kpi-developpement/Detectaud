@@ -156,7 +156,8 @@ public class ScanOrchestratorService {
                     ? Set.of()
                     : new HashSet<>(recordingRepo.findAnalyzedRemotePaths());
 
-            List<String> folders = session.folders().stream()
+            boolean retryErrors = "RETRY_ERRORS".equalsIgnoreCase(job.getTargetDateFolder());
+            List<String> folders = retryErrors ? List.<String>of() : session.folders().stream()
                     .filter(f -> folderFilter.isEmpty() || folderFilter.contains(f))
                     .toList();
             synchronized (job) {
@@ -184,7 +185,15 @@ public class ScanOrchestratorService {
             };
 
             List<List<SmbNasService.DiscoveredAudio>> batches = new ArrayList<>();
-            if (folderFilter.isEmpty() && !session.rootFiles().isEmpty()) batches.add(session.rootFiles());
+            if (retryErrors) {
+                List<SmbNasService.DiscoveredAudio> retry = new ArrayList<>();
+                for (AudioRecording r : recordingRepo.findByVerdict("ERROR")) {
+                    smbNasService.locate(r).ifPresent(retry::add);
+                }
+                batches.add(retry);
+            } else if (folderFilter.isEmpty() && !session.rootFiles().isEmpty()) {
+                batches.add(session.rootFiles());
+            }
 
             Iterator<String> folderIt = folders.iterator();
             while (true) {
@@ -300,6 +309,35 @@ public class ScanOrchestratorService {
         rec.setFileLastModified(item.lastModified());
     }
 
+    /**
+     * Re-analyzes a single recording now: uses the cached audio when present, otherwise
+     * downloads it again from the NAS. The review status is kept.
+     */
+    public AudioRecording reanalyzeRecording(Long id) throws Exception {
+        AudioRecording rec = recordingRepo.findById(id).orElseThrow();
+        Path audio = rec.getLocalCachePath() != null ? Paths.get(rec.getLocalCachePath()) : null;
+        if (audio == null || !Files.isRegularFile(audio) || Files.size(audio) == 0) {
+            SmbNasService.DiscoveredAudio item = smbNasService.locate(rec)
+                    .orElseThrow(() -> new IllegalStateException("Fichier source introuvable pour cet appel (" + rec.getRemotePath() + ")."));
+            try (SmbNasService.ScanSession session = smbNasService.openScanSession(1)) {
+                audio = session.download(item);
+            }
+            rec.setLocalCachePath(audio.toString());
+        }
+        try {
+            JsonNode aiResult = aiClientService.analyzeAudioFile(audio);
+            populateRecordingFromAiJson(rec, aiResult);
+        } catch (Exception ex) {
+            rec.setVerdict("ERROR");
+            rec.setFraudDetected(false);
+            rec.setAiExplanation("Erreur lors de l'analyse audio : " + ex.getMessage());
+            rec.setAnalyzedAt(Instant.now());
+            recordingRepo.save(rec);
+            throw ex;
+        }
+        return recordingRepo.save(rec);
+    }
+
     public AudioRecording analyzeUploadedAudio(MultipartFile file, String dateFolder) throws Exception {
         String originalName = file.getOriginalFilename() != null ? file.getOriginalFilename() : "upload_audio.wav";
         String safeName = originalName.replaceAll("[^A-Za-z0-9._-]", "_");
@@ -375,6 +413,9 @@ public class ScanOrchestratorService {
 
     private Set<String> resolveFolderFilter(String target) {
         if (target == null || target.isBlank() || "ALL".equalsIgnoreCase(target)) {
+            return Collections.emptySet();
+        }
+        if ("RETRY_ERRORS".equalsIgnoreCase(target)) {
             return Collections.emptySet();
         }
         if ("TODAY".equalsIgnoreCase(target)) {

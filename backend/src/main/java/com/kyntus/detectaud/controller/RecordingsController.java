@@ -42,30 +42,39 @@ public class RecordingsController {
     public List<AudioRecording> listRecordings(
             @RequestParam(required = false) String filter,
             @RequestParam(required = false) String dateFolder,
-            @RequestParam(required = false) String search
+            @RequestParam(required = false) String search,
+            @RequestParam(required = false, defaultValue = "false") boolean hideNoSpeech,
+            @RequestParam(required = false, defaultValue = "risk") String sort
     ) {
-        List<AudioRecording> all = recordingRepo.findAll(
-                Sort.by(Sort.Order.desc("fraudDetected"), Sort.Order.desc("riskScore"), Sort.Order.desc("analyzedAt"))
-        );
+        Sort order = switch (sort.toLowerCase(Locale.ROOT)) {
+            case "recent" -> Sort.by(Sort.Order.desc("dateFolder"), Sort.Order.desc("fileName"));
+            case "oldest" -> Sort.by(Sort.Order.asc("dateFolder"), Sort.Order.asc("fileName"));
+            case "duration" -> Sort.by(Sort.Order.desc("durationSec"));
+            default -> Sort.by(Sort.Order.desc("fraudDetected"), Sort.Order.desc("riskScore"), Sort.Order.desc("analyzedAt"));
+        };
+        List<AudioRecording> all = recordingRepo.findAll(order);
         String q = search != null ? search.trim().toLowerCase(Locale.ROOT) : "";
+        String f = filter != null && !filter.isBlank() ? filter.toUpperCase(Locale.ROOT) : "ALL";
 
         return all.stream()
                 .filter(r -> {
                     if (dateFolder != null && !dateFolder.isBlank() && !"ALL".equalsIgnoreCase(dateFolder)) {
                         if (!dateFolder.equals(r.getDateFolder())) return false;
                     }
-                    if (filter != null && !filter.isBlank() && !"ALL".equalsIgnoreCase(filter)) {
-                        switch (filter.toUpperCase(Locale.ROOT)) {
-                            case "FRAUD" -> { if (!r.isFraudDetected()) return false; }
-                            case "KEYWORD_ALERT" -> { if (!"FRAUD_ALERT".equals(r.getVerdict())) return false; }
-                            case "SUSPECT_AI" -> { if (!"SUSPECT_AI".equals(r.getVerdict())) return false; }
-                            case "CLEAN" -> { if (r.isFraudDetected()) return false; }
-                            case "PENDING_REVIEW" -> {
-                                if (!r.isFraudDetected() || !"PENDING".equals(r.getReviewStatus())) return false;
-                            }
-                            case "CONFIRMED_FRAUD" -> { if (!"CONFIRMED_FRAUD".equals(r.getReviewStatus())) return false; }
-                            case "FALSE_POSITIVE" -> { if (!"FALSE_POSITIVE".equals(r.getReviewStatus())) return false; }
+                    if (hideNoSpeech && "NO_SPEECH".equals(r.getVerdict()) && !"NO_SPEECH".equals(f)) return false;
+                    switch (f) {
+                        case "FRAUD" -> { if (!r.isFraudDetected()) return false; }
+                        case "KEYWORD_ALERT" -> { if (!"FRAUD_ALERT".equals(r.getVerdict())) return false; }
+                        case "SUSPECT_AI" -> { if (!"SUSPECT_AI".equals(r.getVerdict())) return false; }
+                        case "CLEAN" -> { if (!"CLEAN".equals(r.getVerdict())) return false; }
+                        case "NO_SPEECH" -> { if (!"NO_SPEECH".equals(r.getVerdict())) return false; }
+                        case "ERROR" -> { if (!"ERROR".equals(r.getVerdict())) return false; }
+                        case "PENDING_REVIEW" -> {
+                            if (!r.isFraudDetected() || !"PENDING".equals(r.getReviewStatus())) return false;
                         }
+                        case "CONFIRMED_FRAUD" -> { if (!"CONFIRMED_FRAUD".equals(r.getReviewStatus())) return false; }
+                        case "FALSE_POSITIVE" -> { if (!"FALSE_POSITIVE".equals(r.getReviewStatus())) return false; }
+                        default -> { }
                     }
                     if (!q.isEmpty()) {
                         String hay = ((r.getFileName() != null ? r.getFileName() : "") + " "
@@ -77,6 +86,34 @@ public class RecordingsController {
                     return true;
                 })
                 .toList();
+    }
+
+    /** Analysis state per NAS day folder, used by the calendar. */
+    @GetMapping("/recordings/folder-stats")
+    public List<Map<String, Object>> folderStats() {
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Object[] row : recordingRepo.folderStats()) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("dateFolder", row[0]);
+            m.put("total", ((Number) row[1]).longValue());
+            m.put("fraud", row[2] == null ? 0 : ((Number) row[2]).longValue());
+            m.put("errors", row[3] == null ? 0 : ((Number) row[3]).longValue());
+            m.put("noSpeech", row[4] == null ? 0 : ((Number) row[4]).longValue());
+            out.add(m);
+        }
+        return out;
+    }
+
+    /** Re-runs transcription + detection on one recording (synchronous). */
+    @PostMapping("/recordings/{id}/reanalyze")
+    public ResponseEntity<?> reanalyze(@PathVariable Long id) {
+        try {
+            return ResponseEntity.ok(scanOrchestrator.reanalyzeRecording(id));
+        } catch (NoSuchElementException ex) {
+            return ResponseEntity.notFound().build();
+        } catch (Exception ex) {
+            return ResponseEntity.internalServerError().body(Map.of("error", ex.getMessage() == null ? ex.toString() : ex.getMessage()));
+        }
     }
 
     @GetMapping("/recordings/{id}")

@@ -1,6 +1,10 @@
 import logging
 import os
+import shutil
+import subprocess
+import sys
 import threading
+import types
 from typing import Any, List, Tuple
 
 from .config import settings
@@ -9,6 +13,58 @@ from .schemas import TranscriptSegment
 logger = logging.getLogger("detectaud.transcriber")
 
 TARGET_SAMPLE_RATE = 16000
+
+
+_AV_ERROR: str | None = None
+
+
+def _av_usable():
+    """Return the PyAV module, or None when its native DLLs cannot be loaded.
+
+    On some Windows installs (Python 3.14 + PyAV delvewheel) `import av` fails with
+    `WinError 206` while registering `av.libs`. We then fall back to an ffmpeg binary.
+    """
+    global _AV_ERROR
+    mod = sys.modules.get("av")
+    if mod is not None and getattr(mod, "__detectaud_stub__", False):
+        return None
+    try:
+        import av  # noqa: WPS433
+
+        return av
+    except Exception as exc:  # FileNotFoundError WinError 206, ImportError DLL load failed...
+        _AV_ERROR = f"{type(exc).__name__}: {exc}"
+        return None
+
+
+def _ffmpeg_exe() -> str | None:
+    try:
+        import imageio_ffmpeg  # ships a static ffmpeg binary for Windows/Linux/macOS
+
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:
+        return shutil.which("ffmpeg")
+
+
+def _decode_with_ffmpeg(file_path: str, sampling_rate: int):
+    import numpy as np
+
+    exe = _ffmpeg_exe()
+    if not exe:
+        raise RuntimeError(
+            "PyAV inutilisable (" + str(_AV_ERROR) + ") et aucun ffmpeg trouvé : "
+            "installez-le avec `pip install imageio-ffmpeg`"
+        )
+    proc = subprocess.run(
+        [exe, "-nostdin", "-hide_banner", "-loglevel", "error", "-i", file_path,
+         "-f", "s16le", "-ac", "1", "-ar", str(sampling_rate), "-"],
+        capture_output=True,
+        timeout=600,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    if proc.returncode != 0:
+        raise RuntimeError("ffmpeg: " + proc.stderr.decode("utf-8", "replace").strip()[-400:])
+    return np.frombuffer(proc.stdout, dtype=np.int16).astype(np.float32) / 32768.0
 
 
 def decode_audio_to_float32(file_path: str, sampling_rate: int = TARGET_SAMPLE_RATE):
@@ -20,8 +76,11 @@ def decode_audio_to_float32(file_path: str, sampling_rate: int = TARGET_SAMPLE_R
     PyAV >= 14. Modern PyAV is the only version that ships prebuilt wheels for Python 3.13/3.14
     on Windows (no C compiler / Cython build needed), so this keeps installs binary-only.
     """
-    import av  # imported lazily so the API can start even if the native lib is unavailable
     import numpy as np
+
+    av = _av_usable()
+    if av is None:
+        return _decode_with_ffmpeg(file_path, sampling_rate)
 
     resampler = av.audio.resampler.AudioResampler(
         format="s16", layout="mono", rate=sampling_rate
@@ -66,6 +125,15 @@ class LocalWhisperTranscriber:
             if self._model is not None:
                 return self._model
 
+            if _av_usable() is None:
+                # faster_whisper.audio does `import av` at module level, but we never use
+                # its decoder (we pass numpy arrays). A stub lets the import succeed.
+                logger.warning("PyAV inutilisable (%s) : décodage via ffmpeg.", _AV_ERROR)
+                for name in [m for m in sys.modules if m == "av" or m.startswith("av.") or m.startswith("faster_whisper")]:
+                    sys.modules.pop(name, None)
+                stub = types.ModuleType("av")
+                stub.__detectaud_stub__ = True
+                sys.modules["av"] = stub
             try:
                 from faster_whisper import WhisperModel
             except Exception as exc:  # e.g. native DLL blocked by Windows Device Guard
@@ -134,7 +202,10 @@ class LocalWhisperTranscriber:
 
     def transcribe_file(self, file_path: str) -> Tuple[str, float, str, List[TranscriptSegment]]:
         model = self._ensure_loaded()
-        audio = decode_audio_to_float32(file_path)
+        try:
+            audio = decode_audio_to_float32(file_path)
+        except Exception as exc:
+            raise RuntimeError(f"décodage audio impossible ({type(exc).__name__}: {exc})") from exc
         duration = round(len(audio) / TARGET_SAMPLE_RATE, 2)
         if len(audio) == 0:
             return "", 0.0, settings.DEFAULT_LANGUAGE, []
@@ -146,15 +217,25 @@ class LocalWhisperTranscriber:
             vad_parameters={"min_silence_duration_ms": 350},
             condition_on_previous_text=False,
         )
-        if self._batched is not None:
-            segments_gen, info = self._batched.transcribe(audio, batch_size=settings.WHISPER_BATCH_SIZE, **common)
-        else:
+        try:
+            if self._batched is not None:
+                segments_gen, info = self._batched.transcribe(audio, batch_size=settings.WHISPER_BATCH_SIZE, **common)
+            else:
+                segments_gen, info = model.transcribe(audio, **common)
+            raw_segments = list(segments_gen)  # the generator does the actual decoding work
+        except Exception as exc:
+            self.last_error = f"{type(exc).__name__}: {exc}"
+            logger.exception("Whisper transcription error")
+            if self._batched is None:
+                raise
+            logger.warning("Batched inference failed, retrying without batching")
             segments_gen, info = model.transcribe(audio, **common)
+            raw_segments = list(segments_gen)
 
         segments_out: List[TranscriptSegment] = []
         full_parts: List[str] = []
 
-        for seg in segments_gen:
+        for seg in raw_segments:
             cleaned = (seg.text or "").strip()
             if not cleaned:
                 continue
@@ -182,6 +263,7 @@ class LocalWhisperTranscriber:
             "batched": self._batched is not None,
             "mode": "100% Local On-Premise (faster-whisper)",
             "last_error": self.last_error,
+            "audio_decoder": "ffmpeg" if _av_usable() is None else "pyav",
         }
 
 
