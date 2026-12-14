@@ -1,0 +1,323 @@
+.panel {
+  overflow: hidden;
+}
+
+.head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s-4);
+  padding: var(--s-6);
+  border-bottom: 1px solid var(--line);
+}
+
+.headText {
+  min-width: 0;
+}
+
+.title {
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: var(--text-2xl);
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+
+.title :global(.mono) {
+  font-family: var(--font-display);
+  font-variant-numeric: lining-nums;
+}
+
+.arrow {
+  color: var(--gold);
+  margin: 0 10px;
+}
+
+.meta {
+  margin-top: 6px;
+  font-size: var(--text-xs);
+  color: var(--ink-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.risk {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 92px;
+  height: 92px;
+  border-radius: 50%;
+  border: 1px solid var(--line-strong);
+}
+
+.riskValue {
+  font-family: var(--font-display);
+  font-size: 2.4rem;
+  line-height: 1;
+}
+
+.riskLabel {
+  font-size: var(--text-xs);
+  color: var(--ink-2);
+}
+
+.fraud,
+.error {
+  border-color: var(--fraud-line);
+  background: radial-gradient(circle, var(--fraud-soft), transparent 70%);
+  color: var(--fraud);
+  box-shadow: 0 0 40px -12px rgba(255, 122, 107, 0.7);
+}
+
+.suspect {
+  border-color: var(--suspect-line);
+  background: radial-gradient(circle, var(--suspect-soft), transparent 70%);
+  color: var(--suspect);
+}
+
+.clean {
+  border-color: var(--clean-line);
+  color: var(--clean);
+}
+
+.body {
+  padding: var(--s-6);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-6);
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  margin-top: calc(var(--s-3) * -1);
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  height: 30px;
+  padding: 0 var(--s-3);
+  border-radius: var(--radius-chip);
+  border: 1px solid rgba(227, 197, 139, 0.3);
+  background: var(--gold-soft);
+  color: var(--gold-bright);
+  font-size: var(--text-sm);
+  transition: background-color var(--dur-fast) var(--ease-out);
+}
+
+.chip:hover {
+  background: rgba(227, 197, 139, 0.24);
+}
+
+.chip :global(.mono) {
+  color: var(--ink-2);
+  font-size: var(--text-xs);
+}
+
+.chipList {
+  font-size: var(--text-xs);
+  color: var(--gold);
+  opacity: 0.7;
+}
+
+.sectionHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s-3);
+  margin-bottom: var(--s-3);
+  font-size: var(--text-xs);
+  color: var(--ink-3);
+}
+
+.sectionHead h3 {
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: var(--text-xl);
+  color: var(--ink);
+}
+
+.ai {
+  padding: var(--s-5);
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.ai_fraud {
+  border-color: var(--fraud-line);
+  background: linear-gradient(160deg, var(--fraud-soft), transparent 60%);
+}
+
+.ai_suspect {
+  border-color: var(--suspect-line);
+  background: linear-gradient(160deg, var(--suspect-soft), transparent 60%);
+}
+
+.aiText {
+  font-size: var(--text-md);
+  line-height: 1.6;
+  max-width: 72ch;
+}
+
+.signals {
+  list-style: none;
+  margin-top: var(--s-4);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.signals button {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 52px 1fr 90px 44px;
+  align-items: center;
+  gap: var(--s-3);
+  padding: var(--s-2);
+  border-radius: 8px;
+  text-align: left;
+  font-size: var(--text-sm);
+}
+
+.signals button:hover {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.signals :global(.mono) {
+  color: var(--ink-2);
+  font-size: var(--text-xs);
+}
+
+.signalLabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.confidence {
+  height: 4px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.confidence span {
+  display: block;
+  height: 100%;
+  background: var(--suspect);
+}
+
+.hint {
+  margin-top: var(--s-4);
+  padding: var(--s-3) var(--s-4);
+  border-radius: 10px;
+  background: var(--clean-soft);
+  color: var(--clean);
+  font-size: var(--text-sm);
+}
+
+.segments {
+  list-style: none;
+  max-height: 380px;
+  overflow-y: auto;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: rgba(7, 11, 33, 0.4);
+  padding: var(--s-2);
+}
+
+.segment {
+  width: 100%;
+  display: flex;
+  gap: var(--s-4);
+  padding: var(--s-2) var(--s-3);
+  border-radius: 8px;
+  text-align: left;
+  transition: background-color var(--dur-fast) var(--ease-out);
+}
+
+.segment:hover {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.current {
+  background: rgba(227, 197, 139, 0.09);
+}
+
+.current .segTime {
+  color: var(--gold);
+}
+
+.segTime {
+  flex-shrink: 0;
+  font-size: var(--text-xs);
+  color: var(--ink-3);
+  padding-top: 3px;
+}
+
+.segText {
+  font-size: var(--text-md);
+  line-height: 1.6;
+  max-width: 72ch;
+}
+
+.segText mark,
+.plain mark {
+  background: rgba(255, 122, 107, 0.22);
+  color: #ffd2cc;
+  border-radius: 4px;
+  padding: 0 3px;
+}
+
+.plain {
+  font-size: var(--text-md);
+  line-height: 1.6;
+  color: var(--ink-2);
+}
+
+.review {
+  padding-top: var(--s-5);
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+}
+
+.review .sectionHead {
+  margin-bottom: 0;
+}
+
+.reviewActions {
+  display: flex;
+  gap: var(--s-2);
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+@media (max-width: 640px) {
+  .head,
+  .body {
+    padding: var(--s-4);
+  }
+  .risk {
+    width: 72px;
+    height: 72px;
+  }
+  .riskValue {
+    font-size: 1.9rem;
+  }
+  .signals button {
+    grid-template-columns: 44px 1fr 44px;
+  }
+  .confidence {
+    display: none;
+  }
+}

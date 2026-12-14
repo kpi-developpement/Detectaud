@@ -1,0 +1,108 @@
+.wrap {
+  display: flex;
+  align-items: center;
+  gap: var(--s-4);
+  padding: var(--s-4);
+  border-radius: 14px;
+  background: rgba(7, 11, 33, 0.55);
+  border: 1px solid var(--line);
+}
+
+.play {
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--gold);
+  color: var(--on-gold);
+  box-shadow: 0 8px 28px -10px rgba(227, 197, 139, 0.9);
+  transition: transform var(--dur-fast) var(--ease-out), background-color var(--dur-fast);
+}
+
+.play:hover {
+  background: var(--gold-bright);
+}
+
+.play:active {
+  transform: scale(0.96);
+}
+
+.timeline {
+  position: relative;
+  flex: 1;
+  height: 32px;
+  display: flex;
+  align-items: center;
+}
+
+.range {
+  width: 100%;
+  appearance: none;
+  height: 4px;
+  border-radius: 4px;
+  background: linear-gradient(90deg, var(--gold) var(--progress), rgba(255, 255, 255, 0.12) var(--progress));
+  cursor: pointer;
+}
+
+.range::-webkit-slider-thumb {
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--ink);
+  box-shadow: 0 0 0 4px rgba(227, 197, 139, 0.25);
+}
+
+.range::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border: none;
+  border-radius: 50%;
+  background: var(--ink);
+}
+
+.marker {
+  position: absolute;
+  top: 0;
+  width: 10px;
+  height: 10px;
+  margin-left: -5px;
+  border-radius: 2px;
+  transform: rotate(45deg);
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+
+.marker:hover,
+.marker:focus-visible {
+  transform: rotate(45deg) scale(1.4);
+}
+
+.kw {
+  background: var(--gold);
+  box-shadow: 0 0 10px rgba(227, 197, 139, 0.8);
+}
+
+.signal {
+  top: auto;
+  bottom: 0;
+  background: var(--suspect);
+  box-shadow: 0 0 10px rgba(183, 156, 255, 0.8);
+}
+
+.clock {
+  flex-shrink: 0;
+  font-size: var(--text-sm);
+  color: var(--ink);
+}
+
+.clock span {
+  color: var(--ink-3);
+}
+
+@media (max-width: 520px) {
+  .clock span {
+    display: none;
+  }
+}

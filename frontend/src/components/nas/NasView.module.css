@@ -1,0 +1,59 @@
+.view {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+}
+
+.legend {
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.legendDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--clean);
+  margin-left: var(--s-2);
+}
+
+.actionBar {
+  position: sticky;
+  bottom: var(--s-4);
+  margin: 0 var(--s-4) var(--s-4);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-4);
+  flex-wrap: wrap;
+  padding: var(--s-4) var(--s-5);
+  border-radius: 14px;
+  background: var(--night-2);
+  border: 1px solid rgba(227, 197, 139, 0.35);
+  box-shadow: 0 24px 60px -20px rgba(0, 0, 0, 0.9);
+}
+
+.actionTitle {
+  font-family: var(--font-display);
+  font-size: var(--text-xl);
+  line-height: 1.2;
+}
+
+.actionTitle::first-letter {
+  text-transform: uppercase;
+}
+
+.actionSub {
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+}
+
+.actionButtons {
+  display: flex;
+  gap: var(--s-2);
+  flex-wrap: wrap;
+}
