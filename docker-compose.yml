@@ -5,6 +5,10 @@
 #   docker compose up -d --build
 #
 # Application : http://10.10.10.25:3344  (seul port ouvert sur le réseau)
+#
+# Base de données :
+#   - externe (ex. 10.10.10.50) : DB_HOST=10.10.10.50 dans .env, puis `docker compose up -d --build`
+#   - dans Docker               : DB_HOST vide, puis `docker compose --profile local-db up -d --build`
 # Le frontend appelle le backend en interne (http://backend:2344) : aucune URL
 # d'API à compiler dans le frontend, changer d'IP ne demande pas de rebuild.
 # ==============================================================================
@@ -13,6 +17,7 @@ services:
   postgres:
     image: postgres:16-alpine
     container_name: detectaud-db
+    profiles: ["local-db"]
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-detectaud}
@@ -61,11 +66,12 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+        required: false # ignoré quand la base est externe (DB_HOST)
       ai-service:
         condition: service_started
     environment:
       BACKEND_PORT: 2344
-      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-detectaud}
+      SPRING_DATASOURCE_URL: jdbc:postgresql://${DB_HOST:-postgres}:${DB_PORT:-5432}/${POSTGRES_DB:-detectaud}
       POSTGRES_USER: ${POSTGRES_USER:-detectaud}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       AI_SERVICE_URL: http://ai-service:8000
