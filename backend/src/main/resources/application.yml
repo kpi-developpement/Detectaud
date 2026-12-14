@@ -2,6 +2,11 @@ server:
   port: ${BACKEND_PORT:2344}
 
 spring:
+  config:
+    # Charge le .env de la racine quand le backend est lancé hors Docker (mvn / IDE),
+    # depuis backend/ (../.env) ou depuis la racine (.env). Les vraies variables d'env restent prioritaires.
+    # Format .properties : PAS de guillemets autour des valeurs (ils seraient gardés tels quels).
+    import: "optional:file:../.env[.properties],optional:file:./.env[.properties]"
   application:
     name: detectaud-backend
   servlet:

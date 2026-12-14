@@ -115,11 +115,18 @@ public class InitialDataSeeder implements CommandLineRunner {
             log.info("Initialized NAS configuration for \\\\{}\\{}\\{} (user={})",
                     nasHost, nasShare, nasBasePath, nasUsername);
         } else if (nasPassword != null && !nasPassword.isBlank()) {
-            // Sync password from .env if DB currently has empty password
+            // .env est la source de vérité des identifiants NAS : resynchronise s'ils ont changé
             NasSettingsEntity existing = nasRepo.findById(1L).orElseThrow();
-            if (existing.getPassword() == null || existing.getPassword().isBlank()) {
+            String envDomain = nasDomain == null ? "" : nasDomain;
+            boolean changed = !nasPassword.equals(existing.getPassword())
+                    || !nasUsername.equals(existing.getUsername())
+                    || !envDomain.equals(existing.getDomain() == null ? "" : existing.getDomain());
+            if (changed) {
+                existing.setUsername(nasUsername);
+                existing.setDomain(envDomain);
                 existing.setPassword(nasPassword);
                 nasRepo.save(existing);
+                log.info("Identifiants NAS resynchronisés depuis l'environnement (user={}, domain='{}').", nasUsername, envDomain);
             }
         }
     }
