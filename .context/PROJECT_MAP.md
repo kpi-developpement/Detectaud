@@ -1,14 +1,14 @@
 # Project: Detectaud
-_llm_extractor v3.0 · 2026-12-14 15:09 · 26 files · ~13,385 tokens_
+_llm_extractor v3.0 · 2026-12-14 15:53 · 26 files · ~13,442 tokens_
 
 > **How to read:** comments and import/using/package lines are stripped; files marked `[sig]` show signatures only: `{ … }` / `...` = body omitted; `[omitted]` = exists in the project but left out (token budget); `***` = redacted secret.
 
 ## Overview
 **Stack:** FastAPI, Python, Next.js 16, React 19, Three.js, R3F, TypeScript, Framer Motion, GSAP
-**Files:** tsx 32, css 27, java 17, py 9, ts 8, md 5, yaml 3, dockerfile 3, text 2, xml 2, json 2, bash 1, js 1
+**Files:** tsx 32, css 27, java 17, py 9, ts 8, md 6, yaml 3, dockerfile 3, text 2, xml 2, json 2, bash 1, js 1
 **Manifests:**
 - `ai-service/requirements.txt` — deps: fastapi, uvicorn, python-multipart, python-dotenv, pydantic, numpy, av, imageio-ffmpeg, ctranslate2, faster-whisper, httpx
-- `frontend/package.json` — scripts: dev=`next dev` | build=`next build` | start=`next start` | lint=`eslint` · deps: @react-three/fiber@9.8.2, framer-motion@15.0.2, gsap@3.15.1, next@16.5.1, react@19.3.1, react-dom@19.3.1, three@0.187.0 · devDeps: @types/node, @types/react, @types/react-dom, @types/three, eslint, eslint-config-next, typescript
+- `frontend/package.json` — scripts: dev=`next dev` | build=`next build` | start=`next start` | lint=`eslint` · deps: @react-three/fiber@9.8.2, framer-motion@15.0.2, geist@1.10.0, gsap@3.15.1, next@16.5.1, react@19.3.1, react-dom@19.3.1, three@0.187.0 · devDeps: @types/node, @types/react, @types/react-dom, @types/three, eslint, eslint-config-next, typescript
 
 ### API endpoints
 - **DashboardAndScanController**: GET /api/overview (getOverview) · GET /api/scans (listScans) · POST /api/scans/trigger (triggerScan) · GET /api/nas/settings (getNasSettings) · PUT /api/nas/settings (updateNasSettings) · POST /api/nas/test (testNasConnection) · GET /api/nas/folders (listNasFolders) · GET /api/ai/status (getAiStatus)
@@ -91,6 +91,7 @@ Detectaud/
   README.md
   .env.example [omitted]
   AGENTS.md [omitted]
+  DEPLOY.md [omitted]
   docker-compose.yml [omitted]
 ```
 
@@ -170,6 +171,7 @@ COPY training ./training
 RUN mkdir -p /app/models/whisper /app/models/kyntus-fraud-camembert
 
 EXPOSE 8000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=40s CMD curl -fsS http://127.0.0.1:8000/health || exit 1
 
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
 ```
@@ -1419,17 +1421,19 @@ Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/bui
 ### frontend/src/app/layout.tsx · signatures only
 ```tsx
 import type { Metadata } from "next";
-import { Geist, Geist_Mono, Instrument_Serif } from "next/font/google";
+import { GeistMono } from "geist/font/mono";
+import { GeistSans } from "geist/font/sans";
+import localFont from "next/font/local";
 import { THEME_BOOT_SCRIPT } from "@/lib/theme";
 import "./globals.css";
 
-const geist = Geist({ variable: "--font-geist", subsets: ["latin"] });
-const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"] });
-const instrument = Instrument_Serif({
+const instrument = localFont({
   variable: "--font-instrument",
-  subsets: ["latin"],
-  weight: "400",
-  style: ["normal", "italic"],
+  display: "swap",
+  src: [
+    { path: "./fonts/instrument-serif-latin-400-normal.woff2", weight: "400", style: "normal" },
+    { path: "./fonts/instrument-serif-latin-400-italic.woff2", weight: "400", style: "italic" },
+  ],
 });
 
 export const metadata: Metadata = {
@@ -1504,4 +1508,4 @@ Bibliothèques : `three` + `@react-three/fiber` (fond), `gsap` (entrée et compt
 Toutes les animations respectent `prefers-reduced-motion`.
 ```
 ## Not included
-- omitted (budget): 86 files — see `[omitted]` in Structure
+- omitted (budget): 87 files — see `[omitted]` in Structure
