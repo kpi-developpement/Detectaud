@@ -70,7 +70,7 @@
   border-color: var(--fraud-line);
   background: radial-gradient(circle, var(--fraud-soft), transparent 70%);
   color: var(--fraud);
-  box-shadow: 0 0 40px -12px rgba(255, 122, 107, 0.7);
+  box-shadow: 0 0 40px -12px rgba(var(--fraud-rgb), 0.7);
 }
 
 .suspect {
@@ -91,40 +91,139 @@
   gap: var(--s-6);
 }
 
-.chips {
+.headSide {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--s-3);
+}
+
+.silent {
+  border-style: dashed;
+  color: var(--ink-3);
+}
+
+.errorBox,
+.silentBox {
+  padding: var(--s-4) var(--s-5);
+  border-radius: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+}
+
+.errorBox {
+  border: 1px solid var(--fraud-line);
+  background: var(--fraud-soft);
+}
+
+.errorBox h3,
+.silentBox h3 {
+  font-size: var(--text-md);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.errorBox :global(.mono) {
+  color: var(--fraud);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
+.silentBox {
+  border: 1px dashed var(--line-strong);
+}
+
+.evidenceList {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+
+.evidenceItem {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  padding: var(--s-3) var(--s-4);
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--fill-1);
+  text-align: left;
+  transition: border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
+}
+
+.evidenceItem:hover {
+  border-color: var(--accent-line);
+  background: var(--fill-2);
+}
+
+.evidenceHead {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--s-2);
-  margin-top: calc(var(--s-3) * -1);
-}
-
-.chip {
-  display: inline-flex;
   align-items: center;
   gap: var(--s-2);
-  height: 30px;
-  padding: 0 var(--s-3);
-  border-radius: var(--radius-chip);
-  border: 1px solid rgba(227, 197, 139, 0.3);
-  background: var(--gold-soft);
-  color: var(--gold-bright);
   font-size: var(--text-sm);
-  transition: background-color var(--dur-fast) var(--ease-out);
 }
 
-.chip:hover {
-  background: rgba(227, 197, 139, 0.24);
+.evidenceHead strong {
+  font-weight: 600;
+  color: var(--ink);
 }
 
-.chip :global(.mono) {
-  color: var(--ink-2);
+.evidenceKind {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 2px 8px;
+  border-radius: var(--radius-chip);
+}
+
+.kindL1 {
+  color: var(--fraud);
+  background: var(--fraud-soft);
+}
+
+.kindL2 {
+  color: var(--gold);
+  background: var(--gold-soft);
+}
+
+.kindAi {
+  color: var(--suspect);
+  background: var(--suspect-soft);
+}
+
+.evidenceVariant {
   font-size: var(--text-xs);
+  color: var(--ink-3);
 }
 
-.chipList {
+.evidenceTime {
+  margin-left: auto;
   font-size: var(--text-xs);
   color: var(--gold);
-  opacity: 0.7;
+}
+
+.quote {
+  font-size: var(--text-sm);
+  line-height: 1.55;
+  color: var(--ink-2);
+  padding-left: var(--s-3);
+  border-left: 2px solid var(--line-strong);
+}
+
+.quote::before {
+  content: "« ";
+}
+
+.quote::after {
+  content: " »";
 }
 
 .sectionHead {
@@ -148,7 +247,7 @@
   padding: var(--s-5);
   border-radius: 14px;
   border: 1px solid var(--line);
-  background: rgba(255, 255, 255, 0.02);
+  background: rgba(var(--fill-rgb), 0.02);
 }
 
 .ai_fraud {
@@ -188,7 +287,7 @@
 }
 
 .signals button:hover {
-  background: rgba(255, 255, 255, 0.04);
+  background: rgba(var(--fill-rgb), 0.04);
 }
 
 .signals :global(.mono) {
@@ -205,7 +304,7 @@
 .confidence {
   height: 4px;
   border-radius: 4px;
-  background: rgba(255, 255, 255, 0.08);
+  background: rgba(var(--fill-rgb), 0.08);
   overflow: hidden;
 }
 
@@ -230,7 +329,7 @@
   overflow-y: auto;
   border-radius: 14px;
   border: 1px solid var(--line);
-  background: rgba(7, 11, 33, 0.4);
+  background: rgba(var(--veil-rgb), 0.4);
   padding: var(--s-2);
 }
 
@@ -245,11 +344,11 @@
 }
 
 .segment:hover {
-  background: rgba(255, 255, 255, 0.04);
+  background: rgba(var(--fill-rgb), 0.04);
 }
 
 .current {
-  background: rgba(227, 197, 139, 0.09);
+  background: rgba(var(--gold-rgb), 0.09);
 }
 
 .current .segTime {
@@ -271,8 +370,8 @@
 
 .segText mark,
 .plain mark {
-  background: rgba(255, 122, 107, 0.22);
-  color: #ffd2cc;
+  background: rgba(var(--fraud-rgb), 0.22);
+  color: var(--fraud-ink);
   border-radius: 4px;
   padding: 0 3px;
 }

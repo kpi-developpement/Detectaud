@@ -38,7 +38,7 @@
   height: 2px;
   border-radius: 2px;
   background: var(--gold);
-  box-shadow: 0 0 12px rgba(227, 197, 139, 0.6);
+  box-shadow: 0 0 12px rgba(var(--gold-rgb), 0.6);
 }
 
 .count {
@@ -46,7 +46,7 @@
   height: 20px;
   padding: 0 6px;
   border-radius: var(--radius-chip);
-  background: rgba(255, 255, 255, 0.08);
+  background: rgba(var(--fill-rgb), 0.08);
   color: var(--ink-2);
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;

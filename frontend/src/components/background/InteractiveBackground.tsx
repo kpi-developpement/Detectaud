@@ -8,6 +8,7 @@ import styles from "./InteractiveBackground.module.css";
 interface Props {
   /** 0 at rest, 1 while a scan is running. */
   energy?: number;
+  theme?: "dark" | "light";
 }
 
 /**
@@ -15,7 +16,7 @@ interface Props {
  * Sits behind the app, never captures clicks; follows the pointer through `eventSource`.
  * Honors prefers-reduced-motion (frozen frame, no ripple).
  */
-export default function InteractiveBackground({ energy = 0 }: Props) {
+export default function InteractiveBackground({ energy = 0, theme = "dark" }: Props) {
   const [reduced, setReduced] = useState(false);
   const [eventSource, setEventSource] = useState<HTMLElement | undefined>(undefined);
 
@@ -41,7 +42,7 @@ export default function InteractiveBackground({ energy = 0 }: Props) {
         gl={{ antialias: false, alpha: true, powerPreference: "low-power" }}
         frameloop={reduced ? "demand" : "always"}
       >
-        <WaveField energy={energy} reducedMotion={reduced} />
+        <WaveField energy={energy} reducedMotion={reduced} theme={theme} />
       </Canvas>
       <div className={styles.vignette} />
     </div>

@@ -4,7 +4,7 @@
   gap: var(--s-4);
   padding: var(--s-4);
   border-radius: 14px;
-  background: rgba(7, 11, 33, 0.55);
+  background: rgba(var(--veil-rgb), 0.55);
   border: 1px solid var(--line);
 }
 
@@ -17,7 +17,7 @@
   place-items: center;
   background: var(--gold);
   color: var(--on-gold);
-  box-shadow: 0 8px 28px -10px rgba(227, 197, 139, 0.9);
+  box-shadow: 0 8px 28px -10px rgba(var(--gold-rgb), 0.9);
   transition: transform var(--dur-fast) var(--ease-out), background-color var(--dur-fast);
 }
 
@@ -42,7 +42,7 @@
   appearance: none;
   height: 4px;
   border-radius: 4px;
-  background: linear-gradient(90deg, var(--gold) var(--progress), rgba(255, 255, 255, 0.12) var(--progress));
+  background: linear-gradient(90deg, var(--gold) var(--progress), rgba(var(--fill-rgb), 0.12) var(--progress));
   cursor: pointer;
 }
 
@@ -52,7 +52,7 @@
   height: 14px;
   border-radius: 50%;
   background: var(--ink);
-  box-shadow: 0 0 0 4px rgba(227, 197, 139, 0.25);
+  box-shadow: 0 0 0 4px rgba(var(--gold-rgb), 0.25);
 }
 
 .range::-moz-range-thumb {
@@ -81,14 +81,14 @@
 
 .kw {
   background: var(--gold);
-  box-shadow: 0 0 10px rgba(227, 197, 139, 0.8);
+  box-shadow: 0 0 10px rgba(var(--gold-rgb), 0.8);
 }
 
 .signal {
   top: auto;
   bottom: 0;
   background: var(--suspect);
-  box-shadow: 0 0 10px rgba(183, 156, 255, 0.8);
+  box-shadow: 0 0 10px rgba(var(--suspect-rgb), 0.8);
 }
 
 .clock {

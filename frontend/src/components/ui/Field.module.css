@@ -22,7 +22,7 @@
   padding: 0 var(--s-3);
   border-radius: var(--radius-control);
   border: 1px solid var(--line-strong);
-  background: rgba(7, 11, 33, 0.55);
+  background: rgba(var(--veil-rgb), 0.55);
   color: var(--ink);
   font-size: var(--text-md);
   transition: border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
@@ -33,13 +33,13 @@
 }
 
 .control:hover {
-  border-color: rgba(227, 197, 139, 0.35);
+  border-color: rgba(var(--gold-rgb), 0.35);
 }
 
 .control:focus-visible {
   outline: none;
   border-color: var(--gold);
-  background: rgba(7, 11, 33, 0.75);
+  background: rgba(var(--veil-rgb), 0.75);
 }
 
 .select {

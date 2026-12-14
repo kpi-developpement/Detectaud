@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { AudioRecording, KeywordMatch, SemanticSignal, TranscriptSegment } from "@/lib/types";
-import { updateReviewStatus } from "@/lib/api";
+import { reanalyzeRecording, updateReviewStatus } from "@/lib/api";
 import { formatTime, parseCallName, safeJsonParse, verdictLabel, verdictTone } from "@/lib/format";
 import FadeSwap from "../animation/FadeSwap";
 import Badge from "../ui/Badge";
@@ -39,6 +39,7 @@ export default function ForensicInspector({ recording, onUpdated, onNotify }: Pr
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState<string | null>(null);
   const [time, setTime] = useState(0);
+  const [reanalyzing, setReanalyzing] = useState(false);
 
   useEffect(() => {
     setNote(recording?.reviewerNote || "");
@@ -67,6 +68,25 @@ export default function ForensicInspector({ recording, onUpdated, onNotify }: Pr
       onNotify(e instanceof Error ? e.message : "La qualification n'a pas été enregistrée. Réessayez.");
     } finally {
       setSaving(null);
+    }
+  };
+
+  const reanalyze = async () => {
+    if (!recording) return;
+    setReanalyzing(true);
+    onNotify("Ré-analyse en cours : transcription et détection…");
+    try {
+      const updated = await reanalyzeRecording(recording.id);
+      onUpdated(updated);
+      onNotify(
+        updated.verdict === "ERROR"
+          ? "La ré-analyse a encore échoué : voir le détail dans l'inspecteur."
+          : `Ré-analyse terminée : ${verdictLabel(updated.verdict)}${updated.verdict === "NO_SPEECH" ? "" : `, score ${updated.riskScore}/100`}.`
+      );
+    } catch (e) {
+      onNotify(e instanceof Error ? e.message : "La ré-analyse a échoué.");
+    } finally {
+      setReanalyzing(false);
     }
   };
 
@@ -106,9 +126,14 @@ export default function ForensicInspector({ recording, onUpdated, onNotify }: Pr
               {call.time && ` à ${call.time}`} · {recording.durationSec ? formatTime(recording.durationSec) : "--:--"} · {recording.fileName}
             </p>
           </div>
-          <div className={`${styles.risk} ${styles[tone]}`}>
-            <span className={styles.riskValue}>{recording.riskScore}</span>
-            <span className={styles.riskLabel}>{verdictLabel(recording.verdict)}</span>
+          <div className={styles.headSide}>
+            <div className={`${styles.risk} ${styles[tone]}`}>
+              <span className={styles.riskValue}>{tone === "silent" || tone === "error" ? "–" : recording.riskScore}</span>
+              <span className={styles.riskLabel}>{verdictLabel(recording.verdict)}</span>
+            </div>
+            <Button id="btn-reanalyze" size="sm" variant={tone === "error" ? "primary" : "secondary"} loading={reanalyzing} onClick={reanalyze}>
+              Ré-analyser
+            </Button>
           </div>
         </header>
 
@@ -122,16 +147,60 @@ export default function ForensicInspector({ recording, onUpdated, onNotify }: Pr
             onTime={setTime}
           />
 
-          {matches.length > 0 && (
-            <div className={styles.chips}>
-              {matches.map((m, i) => (
-                <button key={`${m.keyword}-${i}`} type="button" className={styles.chip} onClick={() => player.current?.seek(m.timestamp_sec)}>
-                  <span className="mono">{formatTime(m.timestamp_sec)}</span>
-                  {m.keyword}
-                  <span className={styles.chipList}>{m.list_name === "LISTE_1" ? "L1" : "L2"}</span>
-                </button>
-              ))}
-            </div>
+
+          {tone === "error" && (
+            <section className={styles.errorBox} role="alert">
+              <h3>L&apos;analyse de cet appel a échoué</h3>
+              <p className="mono">{recording.aiExplanation || "Erreur inconnue."}</p>
+              <p>Corrigez la cause (service IA arrêté, modèle manquant…) puis cliquez sur « Ré-analyser ».</p>
+            </section>
+          )}
+
+          {tone === "silent" && (
+            <section className={styles.silentBox}>
+              <h3>Aucune parole dans cet appel</h3>
+              <p>Sonnerie, messagerie vide ou silence. Rien à auditer ; si vous pensez que c&apos;est une erreur, relancez l&apos;analyse.</p>
+            </section>
+          )}
+
+          {(matches.length > 0 || signals.length > 0) && (
+            <section className={styles.evidence} aria-label="Pourquoi cette alerte">
+              <div className={styles.sectionHead}>
+                <h3>Pourquoi cette alerte</h3>
+                <span>{matches.length + signals.length} élément{matches.length + signals.length > 1 ? "s" : ""}</span>
+              </div>
+              <ol className={styles.evidenceList}>
+                {matches.map((m, i) => (
+                  <li key={`m${i}`}>
+                    <button type="button" className={styles.evidenceItem} onClick={() => player.current?.seek(m.timestamp_sec)}>
+                      <span className={styles.evidenceHead}>
+                        <span className={`${styles.evidenceKind} ${m.list_name === "LISTE_1" ? styles.kindL1 : styles.kindL2}`}>
+                          Mot-clé {m.list_name === "LISTE_1" ? "liste 1" : "liste 2"}
+                        </span>
+                        <strong>« {m.keyword} »</strong>
+                        {m.match_type === "INFLECTION" && m.matched_text.toLowerCase() !== m.keyword.toLowerCase() && (
+                          <span className={styles.evidenceVariant}>dit « {m.matched_text} »</span>
+                        )}
+                        <span className={`${styles.evidenceTime} mono`}>{formatTime(m.timestamp_sec)} ▸</span>
+                      </span>
+                      <q className={styles.quote}>{highlight(m.context_snippet || m.matched_text, [m.matched_text])}</q>
+                    </button>
+                  </li>
+                ))}
+                {signals.map((s, i) => (
+                  <li key={`s${i}`}>
+                    <button type="button" className={styles.evidenceItem} onClick={() => player.current?.seek(s.timestamp_sec)}>
+                      <span className={styles.evidenceHead}>
+                        <span className={`${styles.evidenceKind} ${styles.kindAi}`}>IA · {Math.round(s.confidence * 100)} %</span>
+                        <strong>{s.label}</strong>
+                        <span className={`${styles.evidenceTime} mono`}>{formatTime(s.timestamp_sec)} ▸</span>
+                      </span>
+                      {s.excerpt && <q className={styles.quote}>{s.excerpt}</q>}
+                    </button>
+                  </li>
+                ))}
+              </ol>
+            </section>
           )}
 
           <section className={`${styles.ai} ${styles[`ai_${tone}`] ?? ""}`}>

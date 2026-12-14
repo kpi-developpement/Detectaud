@@ -316,6 +316,33 @@ public class SmbNasService {
         }
     }
 
+    /**
+     * Rebuilds where a stored recording lives on the NAS (or local mirror) from its remotePath,
+     * so it can be downloaded again for a re-analysis.
+     */
+    public Optional<DiscoveredAudio> locate(com.kyntus.detectaud.model.AudioRecording r) {
+        String remote = r.getRemotePath();
+        if (remote == null) return Optional.empty();
+        long size = r.getFileSizeBytes() != null ? r.getFileSizeBytes() : -1;
+        Instant mtime = r.getFileLastModified() != null ? r.getFileLastModified() : Instant.now();
+        if (remote.startsWith("smb://")) {
+            // smb://host/share/a/b/file.mp3 -> a\b\file.mp3
+            String rest = remote.substring("smb://".length());
+            String[] parts = rest.split("/", 3);
+            if (parts.length < 3) return Optional.empty();
+            return Optional.of(new DiscoveredAudio(r.getFileName(), r.getDateFolder(), remote, "NAS_SMB",
+                    size, mtime, parts[2].replace('/', '\\'), null));
+        }
+        if (remote.startsWith("local://audio_mails/")) {
+            Path root = Paths.get(getSettings().getLocalFallbackDir()).toAbsolutePath().normalize();
+            Path file = root.resolve(remote.substring("local://audio_mails/".length())).normalize();
+            if (!file.startsWith(root)) return Optional.empty();
+            return Optional.of(new DiscoveredAudio(r.getFileName(), r.getDateFolder(), remote, "LOCAL_MIRROR",
+                    size, mtime, null, file));
+        }
+        return Optional.empty();
+    }
+
     public ScanSession openScanSession(int parallelism) throws IOException {
         NasSettingsEntity s = getSettings();
         if ("SMB".equalsIgnoreCase(s.getMode())) {

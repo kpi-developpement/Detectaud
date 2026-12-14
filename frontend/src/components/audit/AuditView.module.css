@@ -16,3 +16,26 @@
     grid-template-columns: 1fr;
   }
 }
+
+.retry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-4);
+  flex-wrap: wrap;
+  padding: var(--s-3) var(--s-4);
+  border-radius: 14px;
+  border: 1px solid var(--fraud-line);
+  background: var(--fraud-soft);
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+}
+
+.retry strong {
+  color: var(--fraud);
+}
+
+.retryActions {
+  display: flex;
+  gap: var(--s-2);
+}

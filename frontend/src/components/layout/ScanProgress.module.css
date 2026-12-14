@@ -2,9 +2,8 @@
   position: relative;
   z-index: 15;
   overflow: hidden;
-  border-bottom: 1px solid var(--line);
-  background: rgba(19, 26, 63, 0.86);
-  backdrop-filter: blur(12px);
+  margin: 0 calc(var(--s-8) * -1);
+  border-top: 1px solid var(--line);
 }
 
 .inner {
@@ -37,17 +36,17 @@
   height: 8px;
   border-radius: 50%;
   background: var(--gold);
-  box-shadow: 0 0 0 0 rgba(227, 197, 139, 0.7);
+  box-shadow: 0 0 0 0 rgba(var(--gold-rgb), 0.7);
   animation: pulse 1.6s var(--ease-out) infinite;
   flex-shrink: 0;
 }
 
 @keyframes pulse {
   70% {
-    box-shadow: 0 0 0 10px rgba(227, 197, 139, 0);
+    box-shadow: 0 0 0 10px rgba(var(--gold-rgb), 0);
   }
   100% {
-    box-shadow: 0 0 0 0 rgba(227, 197, 139, 0);
+    box-shadow: 0 0 0 0 rgba(var(--gold-rgb), 0);
   }
 }
 
@@ -83,7 +82,7 @@
 .bar {
   height: 100%;
   background: linear-gradient(90deg, var(--gold), var(--gold-bright));
-  box-shadow: 0 0 14px rgba(227, 197, 139, 0.8);
+  box-shadow: 0 0 14px rgba(var(--gold-rgb), 0.8);
 }
 
 .indeterminate {
@@ -105,5 +104,11 @@
   }
   .stats {
     gap: var(--s-4);
+  }
+}
+
+@media (max-width: 760px) {
+  .strip {
+    margin: 0 calc(var(--s-4) * -1);
   }
 }

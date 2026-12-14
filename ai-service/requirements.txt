@@ -8,6 +8,7 @@ python-dotenv>=1.0.1
 pydantic>=2.11
 numpy>=2.3
 av>=14
+imageio-ffmpeg>=0.6.0
 ctranslate2>=4.6
 faster-whisper>=1.2.1
 httpx>=0.28.1

@@ -24,5 +24,15 @@ public interface AudioRecordingRepository extends JpaRepository<AudioRecording, 
     @Query("SELECT DISTINCT r.dateFolder FROM AudioRecording r ORDER BY r.dateFolder DESC")
     List<String> findDistinctDateFolders();
 
+    List<AudioRecording> findByVerdict(String verdict);
+
+    /** Per date folder: total, fraud, errors, no-speech counts. */
+    @Query("SELECT r.dateFolder, COUNT(r), "
+            + "SUM(CASE WHEN r.fraudDetected = true THEN 1 ELSE 0 END), "
+            + "SUM(CASE WHEN r.verdict = 'ERROR' THEN 1 ELSE 0 END), "
+            + "SUM(CASE WHEN r.verdict = 'NO_SPEECH' THEN 1 ELSE 0 END) "
+            + "FROM AudioRecording r GROUP BY r.dateFolder")
+    List<Object[]> folderStats();
+
     List<AudioRecording> findByReviewStatusIn(List<String> statuses, Sort sort);
 }

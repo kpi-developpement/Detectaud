@@ -14,12 +14,13 @@ export function safeJsonParse<T>(raw: string | null | undefined, fallback: T): T
   }
 }
 
-export type VerdictTone = "fraud" | "suspect" | "clean" | "error";
+export type VerdictTone = "fraud" | "suspect" | "clean" | "error" | "silent";
 
 export function verdictTone(verdict: AudioRecording["verdict"]): VerdictTone {
   if (verdict === "FRAUD_ALERT") return "fraud";
   if (verdict === "SUSPECT_AI") return "suspect";
   if (verdict === "ERROR") return "error";
+  if (verdict === "NO_SPEECH") return "silent";
   return "clean";
 }
 
@@ -31,6 +32,8 @@ export function verdictLabel(verdict: AudioRecording["verdict"]): string {
       return "Suspect IA";
     case "ERROR":
       return "Erreur";
+    case "NO_SPEECH":
+      return "Sans parole";
     default:
       return "RAS";
   }

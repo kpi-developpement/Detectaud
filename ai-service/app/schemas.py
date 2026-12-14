@@ -38,7 +38,7 @@ class FraudAnalysisResponse(BaseModel):
     duration_sec: float = 0.0
     segments: List[TranscriptSegment] = Field(default_factory=list)
     fraud_detected: bool
-    verdict: str  # FRAUD_ALERT | SUSPECT_AI | CLEAN
+    verdict: str  # FRAUD_ALERT | SUSPECT_AI | CLEAN | NO_SPEECH
     risk_score: int  # 0 to 100
     keyword_matches: List[KeywordMatchOut] = Field(default_factory=list)
     matched_liste_1_count: int = 0

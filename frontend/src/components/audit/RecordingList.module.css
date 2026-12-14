@@ -24,11 +24,11 @@
 }
 
 .row:hover {
-  background: rgba(255, 255, 255, 0.035);
+  background: rgba(var(--fill-rgb), 0.035);
 }
 
 .active {
-  background: rgba(227, 197, 139, 0.07);
+  background: rgba(var(--gold-rgb), 0.07);
 }
 
 .selection {
@@ -39,7 +39,7 @@
   width: 2px;
   border-radius: 2px;
   background: var(--gold);
-  box-shadow: 0 0 10px rgba(227, 197, 139, 0.7);
+  box-shadow: 0 0 10px rgba(var(--gold-rgb), 0.7);
 }
 
 .score {
@@ -71,6 +71,49 @@
 .clean {
   color: var(--clean);
   border-color: var(--clean-line);
+}
+
+.silent {
+  color: var(--ink-3);
+  border-style: dashed;
+}
+
+.reason {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border-left: 2px solid var(--line-strong);
+  background: var(--fill-1);
+  font-size: var(--text-sm);
+}
+
+.reason strong {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.reason_fraud,
+.reason_error {
+  border-left-color: var(--fraud);
+}
+
+.reason_error strong {
+  color: var(--fraud);
+}
+
+.reason_suspect {
+  border-left-color: var(--suspect);
+}
+
+.reasonQuote {
+  color: var(--ink-2);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
 }
 
 .main {
@@ -129,7 +172,7 @@
   font-size: var(--text-xs);
   padding: 1px 8px;
   border-radius: var(--radius-chip);
-  background: rgba(227, 197, 139, 0.1);
+  background: rgba(var(--gold-rgb), 0.1);
   color: var(--gold);
 }
 

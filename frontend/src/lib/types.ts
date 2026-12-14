@@ -34,7 +34,7 @@ export interface AudioRecording {
   durationSec: number | null;
   transcript: string | null;
   segmentsJson: string | null;
-  verdict: "FRAUD_ALERT" | "SUSPECT_AI" | "CLEAN" | "ERROR" | string;
+  verdict: "FRAUD_ALERT" | "SUSPECT_AI" | "CLEAN" | "NO_SPEECH" | "ERROR" | string;
   fraudDetected: boolean;
   riskScore: number;
   semanticScore: number;
@@ -74,6 +74,8 @@ export interface OverviewStats {
   keywordAlerts: number;
   suspectAiAlerts: number;
   cleanRecordings: number;
+  errorRecordings: number;
+  noSpeechRecordings: number;
   pendingReview: number;
   confirmedFraud: number;
   falsePositives: number;
@@ -113,3 +115,13 @@ export interface NasSettings {
   dailyScanTime: string;
   lastAutoScanDate: string | null;
 }
+
+export interface FolderStat {
+  dateFolder: string;
+  total: number;
+  fraud: number;
+  errors: number;
+  noSpeech: number;
+}
+
+export type RecordingSort = "risk" | "recent" | "oldest" | "duration";

@@ -2,7 +2,7 @@
 
 import { AnimatePresence, motion } from "framer-motion";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { ScanJob } from "@/lib/types";
+import type { FolderStat, ScanJob } from "@/lib/types";
 import { fetchNasFolders, fetchScans, testNasConnection, triggerNasScan } from "@/lib/api";
 import { DATE_FOLDER_RE, dayLabel } from "@/lib/format";
 import { DURATION, EASE_OUT } from "../animation/motionTokens";
@@ -17,8 +17,10 @@ import styles from "./NasView.module.css";
 interface Props {
   uncPath: string;
   scanRunning: boolean;
-  analyzedFolders: string[];
+  folderStats: FolderStat[];
   onScanStarted: () => void;
+  /** Opens the Surveillance tab filtered on that day. */
+  onOpenDay: (folder: string) => void;
   onNotify: (msg: string) => void;
 }
 
@@ -28,7 +30,7 @@ const SOURCE_LABEL: Record<string, string> = {
   NAS_SMB_ERROR: "NAS injoignable",
 };
 
-export default function NasView({ uncPath, scanRunning, analyzedFolders, onScanStarted, onNotify }: Props) {
+export default function NasView({ uncPath, scanRunning, folderStats, onScanStarted, onOpenDay, onNotify }: Props) {
   const [info, setInfo] = useState<{ source: string; folders: string[]; error?: string } | null>(null);
   const [scans, setScans] = useState<ScanJob[]>([]);
   const [diag, setDiag] = useState<Record<string, unknown> | null>(null);
@@ -55,7 +57,8 @@ export default function NasView({ uncPath, scanRunning, analyzedFolders, onScanS
     return () => clearInterval(t);
   }, [scanRunning]);
 
-  const analyzed = useMemo(() => new Set(analyzedFolders), [analyzedFolders]);
+  const stats = useMemo(() => new Map(folderStats.map((f) => [f.dateFolder, f])), [folderStats]);
+  const analyzedDays = folderStats.filter((f) => f.total > 0).length;
 
   const test = async () => {
     setTesting(true);
@@ -112,10 +115,26 @@ export default function NasView({ uncPath, scanRunning, analyzedFolders, onScanS
           {diag && <DiagnosticNotice result={diag} />}
           {folders.length > 0 ? (
             <>
-              <p className={styles.legend}>
-                Choisissez un jour pour le scanner. <span className={styles.legendDot} aria-hidden="true" /> déjà analysé.
-              </p>
-              <FolderCalendar folders={folders} analyzed={analyzed} selected={selected} onSelect={setSelected} />
+              <div className={styles.legend}>
+                <span>
+                  Choisissez un jour pour le scanner ou voir ses appels. {analyzedDays.toLocaleString("fr-FR")} / {folders.length.toLocaleString("fr-FR")} jours analysés.
+                </span>
+                <span className={styles.legendItems}>
+                  <span className={styles.legendItem}>
+                    <span className={`${styles.swatch} ${styles.swNew}`} aria-hidden="true" /> Pas encore analysé
+                  </span>
+                  <span className={styles.legendItem}>
+                    <span className={`${styles.swatch} ${styles.swDone}`} aria-hidden="true" /> Analysé
+                  </span>
+                  <span className={styles.legendItem}>
+                    <span className={`${styles.swatch} ${styles.swFraud}`} aria-hidden="true" /> Alertes fraude
+                  </span>
+                  <span className={styles.legendItem}>
+                    <span className={`${styles.swatch} ${styles.swError}`} aria-hidden="true" /> Erreurs à relancer
+                  </span>
+                </span>
+              </div>
+              <FolderCalendar folders={folders} stats={stats} selected={selected} onSelect={setSelected} />
             </>
           ) : (
             <EmptyState
@@ -139,13 +158,26 @@ export default function NasView({ uncPath, scanRunning, analyzedFolders, onScanS
               <div>
                 <p className={styles.actionTitle}>{DATE_FOLDER_RE.test(selected) ? dayLabel(selected) : selected}</p>
                 <p className={styles.actionSub}>
-                  {analyzed.has(selected) ? "Des appels de ce jour sont déjà analysés : seuls les nouveaux seront traités." : "Aucun appel de ce jour n'est encore analysé."}
+                  {(() => {
+                    const st = stats.get(selected);
+                    if (!st || st.total === 0) return "Aucun appel de ce jour n'est encore analysé.";
+                    const parts = [`${st.total} appels analysés`];
+                    if (st.fraud) parts.push(`${st.fraud} alerte${st.fraud > 1 ? "s" : ""}`);
+                    if (st.noSpeech) parts.push(`${st.noSpeech} sans parole`);
+                    if (st.errors) parts.push(`${st.errors} en erreur`);
+                    return `${parts.join(" · ")}. « Scanner ce jour » ne traite que les nouveaux.`;
+                  })()}
                 </p>
               </div>
               <div className={styles.actionButtons}>
                 <Button variant="ghost" size="sm" onClick={() => setSelected(null)}>
                   Annuler
                 </Button>
+                {(stats.get(selected)?.total ?? 0) > 0 && (
+                  <Button size="sm" onClick={() => onOpenDay(selected)}>
+                    Voir les appels
+                  </Button>
+                )}
                 <Button size="sm" disabled={scanRunning} onClick={() => scan(selected, true)}>
                   Tout ré-analyser
                 </Button>

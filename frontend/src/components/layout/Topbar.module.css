@@ -3,7 +3,8 @@
   top: 0;
   z-index: 20;
   padding: var(--s-4) var(--s-8) 0;
-  background: linear-gradient(180deg, rgba(11, 17, 48, 0.92), rgba(11, 17, 48, 0.72));
+  /* Opaque enough that scrolled content never bleeds through */
+  background: var(--header-bg);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
   border-bottom: 1px solid var(--line);
@@ -32,7 +33,7 @@
   place-items: center;
   color: var(--on-gold);
   background: linear-gradient(140deg, var(--gold-bright), var(--gold));
-  box-shadow: 0 6px 24px -8px rgba(227, 197, 139, 0.7);
+  box-shadow: 0 6px 24px -8px rgba(var(--gold-rgb), 0.7);
   flex-shrink: 0;
 }
 

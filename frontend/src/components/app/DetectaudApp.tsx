@@ -2,8 +2,17 @@
 
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { AudioRecording, KeywordRule, OverviewStats } from "@/lib/types";
-import { fetchKeywords, fetchOverview, fetchRecordings, triggerNasScan, uploadAudioForAnalysis } from "@/lib/api";
+import type { AudioRecording, FolderStat, KeywordRule, OverviewStats, RecordingSort } from "@/lib/types";
+import {
+  fetchFolderStats,
+  fetchKeywords,
+  fetchOverview,
+  fetchRecordings,
+  retryFailedAnalyses,
+  triggerNasScan,
+  uploadAudioForAnalysis,
+} from "@/lib/api";
+import { useTheme } from "@/lib/theme";
 import FadeSwap from "../animation/FadeSwap";
 import PageReveal from "../animation/PageReveal";
 import AuditView from "../audit/AuditView";
@@ -11,6 +20,7 @@ import KeywordsView from "../keywords/KeywordsView";
 import type { TabDef, TabId } from "../layout/NavTabs";
 import ScanProgress from "../layout/ScanProgress";
 import Toast from "../layout/Toast";
+import ThemeToggle from "../layout/ThemeToggle";
 import Topbar from "../layout/Topbar";
 import NasView from "../nas/NasView";
 import SettingsView from "../settings/SettingsView";
@@ -31,6 +41,10 @@ export default function DetectaudApp() {
   const [verdict, setVerdict] = useState("ALL");
   const [dateFolder, setDateFolder] = useState("ALL");
   const [search, setSearch] = useState("");
+  const [sort, setSort] = useState<RecordingSort>("risk");
+  const [hideNoSpeech, setHideNoSpeech] = useState(true);
+  const [folderStats, setFolderStats] = useState<FolderStat[]>([]);
+  const [theme, toggleTheme] = useTheme();
   const [uploading, setUploading] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -45,14 +59,19 @@ export default function DetectaudApp() {
 
   const loadWorkspace = useCallback(async () => {
     try {
-      const [ov, recs] = await Promise.all([fetchOverview(), fetchRecordings({ filter: verdict, dateFolder, search })]);
+      const [ov, recs, stats] = await Promise.all([
+        fetchOverview(),
+        fetchRecordings({ filter: verdict, dateFolder, search, sort, hideNoSpeech: hideNoSpeech && verdict !== "NO_SPEECH" }),
+        fetchFolderStats().catch(() => [] as FolderStat[]),
+      ]);
       setOverview(ov);
       setRecordings(recs);
+      setFolderStats(stats);
       setSelectedId((prev) => (prev && recs.some((r) => r.id === prev) ? prev : recs[0]?.id ?? null));
     } catch {
       // backend may still be starting
     }
-  }, [verdict, dateFolder, search]);
+  }, [verdict, dateFolder, search, sort, hideNoSpeech]);
 
   const loadKeywords = useCallback(async () => {
     try {
@@ -88,6 +107,22 @@ export default function DetectaudApp() {
     }
   };
 
+  const retryErrors = async () => {
+    try {
+      await retryFailedAnalyses();
+      notify("Relance des analyses en erreur lancée.");
+      await loadWorkspace();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "La relance n'a pas pu démarrer.");
+    }
+  };
+
+  const openDay = (folder: string) => {
+    setDateFolder(folder);
+    setVerdict("ALL");
+    setTab("audit");
+  };
+
   const onUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = "";
@@ -114,6 +149,7 @@ export default function DetectaudApp() {
   const onUpdated = (updated: AudioRecording) => {
     setRecordings((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
     fetchOverview().then(setOverview).catch(() => {});
+    fetchFolderStats().then(setFolderStats).catch(() => {});
   };
 
   const scanning = Boolean(overview?.scanRunning);
@@ -127,7 +163,7 @@ export default function DetectaudApp() {
 
   return (
     <>
-      <InteractiveBackground energy={scanning ? 1 : 0} />
+      <InteractiveBackground energy={scanning ? 1 : 0} theme={theme} />
       <PageReveal className={styles.shell}>
         <Topbar
           uncPath={overview?.nasUncPath || DEFAULT_UNC}
@@ -145,6 +181,7 @@ export default function DetectaudApp() {
                 hidden
                 onChange={onUpload}
               />
+              <ThemeToggle theme={theme} onToggle={toggleTheme} />
               <Button id="btn-upload-audio" loading={uploading} onClick={() => fileInput.current?.click()}>
                 Analyser un fichier
               </Button>
@@ -153,8 +190,9 @@ export default function DetectaudApp() {
               </Button>
             </>
           }
-        />
-        <ScanProgress job={overview?.latestScan ?? null} running={scanning} />
+        >
+          <ScanProgress job={overview?.latestScan ?? null} running={scanning} />
+        </Topbar>
 
         <main className={styles.main}>
           <FadeSwap swapKey={tab}>
@@ -173,14 +211,21 @@ export default function DetectaudApp() {
                 onUpdated={onUpdated}
                 onNotify={notify}
                 onScan={scanAll}
+                sort={sort}
+                onSort={setSort}
+                hideNoSpeech={hideNoSpeech}
+                onHideNoSpeech={setHideNoSpeech}
+                onRetryErrors={retryErrors}
+                scanRunning={scanning}
               />
             )}
             {tab === "nas" && (
               <NasView
                 uncPath={overview?.nasUncPath || DEFAULT_UNC}
                 scanRunning={scanning}
-                analyzedFolders={overview?.dateFolders ?? []}
+                folderStats={folderStats}
                 onScanStarted={loadWorkspace}
+                onOpenDay={openDay}
                 onNotify={notify}
               />
             )}

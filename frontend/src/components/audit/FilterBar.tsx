@@ -1,5 +1,6 @@
 "use client";
 
+import type { RecordingSort } from "@/lib/types";
 import { Select, TextInput } from "../ui/Field";
 import styles from "./FilterBar.module.css";
 
@@ -11,9 +12,13 @@ interface Props {
   verdict: string;
   onVerdict: (v: string) => void;
   dateFolders: string[];
+  sort: RecordingSort;
+  onSort: (v: RecordingSort) => void;
+  hideNoSpeech: boolean;
+  onHideNoSpeech: (v: boolean) => void;
 }
 
-export default function FilterBar({ search, onSearch, dateFolder, onDateFolder, verdict, onVerdict, dateFolders }: Props) {
+export default function FilterBar({ search, onSearch, dateFolder, onDateFolder, verdict, onVerdict, dateFolders, sort, onSort, hideNoSpeech, onHideNoSpeech }: Props) {
   return (
     <section className={styles.bar} aria-label="Filtres" data-reveal>
       <label htmlFor="search-recordings" className="visually-hidden">
@@ -53,10 +58,32 @@ export default function FilterBar({ search, onSearch, dateFolder, onDateFolder, 
         <option value="KEYWORD_ALERT">Alertes mots-clés</option>
         <option value="SUSPECT_AI">Signalés par l&apos;IA</option>
         <option value="CLEAN">Sans anomalie</option>
+        <option value="NO_SPEECH">Sans parole (sonnerie, silence)</option>
+        <option value="ERROR">Analyses en erreur</option>
         <option value="CONFIRMED_FRAUD">Fraudes confirmées</option>
         <option value="FALSE_POSITIVE">Faux positifs</option>
         <option value="PENDING_REVIEW">À qualifier</option>
       </Select>
+      <label htmlFor="sort-recordings" className="visually-hidden">
+        Trier
+      </label>
+      <Select id="sort-recordings" className={styles.select} value={sort} onChange={(e) => onSort(e.target.value as RecordingSort)}>
+        <option value="risk">Plus à risque d&apos;abord</option>
+        <option value="recent">Plus récents d&apos;abord</option>
+        <option value="oldest">Plus anciens d&apos;abord</option>
+        <option value="duration">Plus longs d&apos;abord</option>
+      </Select>
+      <label className={styles.toggle}>
+        <input
+          id="toggle-hide-no-speech"
+          type="checkbox"
+          checked={hideNoSpeech}
+          disabled={verdict === "NO_SPEECH"}
+          onChange={(e) => onHideNoSpeech(e.target.checked)}
+        />
+        <span className={styles.switch} aria-hidden="true" />
+        Masquer les appels sans parole
+      </label>
     </section>
   );
 }
