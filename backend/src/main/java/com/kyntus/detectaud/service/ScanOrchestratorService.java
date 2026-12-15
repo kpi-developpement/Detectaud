@@ -11,6 +11,9 @@ import com.kyntus.detectaud.repository.ScanJobRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
@@ -26,6 +29,7 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Semaphore;
@@ -46,8 +50,16 @@ public class ScanOrchestratorService {
     private final NasSettingsRepository nasSettingsRepo;
     private final ObjectMapper objectMapper;
     private final LiveScanTracker live;
+    private final AudioCacheService audioCache;
 
     private final AtomicBoolean scanInProgress = new AtomicBoolean(false);
+    private final AtomicBoolean cancelRequested = new AtomicBoolean(false);
+    private final AtomicBoolean reEvalRunning = new AtomicBoolean(false);
+    private final Map<String, Object> reEvalState = new ConcurrentHashMap<>(Map.of("running", false));
+
+    /** Files smaller than this are ringing / hang-ups: stored NO_SPEECH without download nor AI. */
+    @Value("${detectaud.scan.min-audio-bytes:3000}")
+    private long minAudioBytes;
 
     @Value("${detectaud.audio-cache-dir:./data/audio-cache}")
     private String audioCacheDir;
@@ -63,9 +75,11 @@ public class ScanOrchestratorService {
             ScanJobRepository scanJobRepo,
             NasSettingsRepository nasSettingsRepo,
             ObjectMapper objectMapper,
-            LiveScanTracker live
+            LiveScanTracker live,
+            AudioCacheService audioCache
     ) {
         this.live = live;
+        this.audioCache = audioCache;
         this.smbNasService = smbNasService;
         this.aiClientService = aiClientService;
         this.recordingRepo = recordingRepo;
@@ -108,10 +122,32 @@ public class ScanOrchestratorService {
         }
     }
 
+    /** A restart kills running scans: never leave them "RUNNING" forever. */
+    @EventListener(ApplicationReadyEvent.class)
+    public void recoverInterruptedScans() {
+        for (ScanJob j : scanJobRepo.findByStatus("RUNNING")) {
+            j.setStatus("INTERRUPTED");
+            j.setFinishedAt(Instant.now());
+            j.setMessage("Scan interrompu par un redémarrage du serveur après " + j.getNewlyAnalyzed()
+                    + " analyse(s). Relancez-le : les appels déjà traités ne seront pas refaits.");
+            scanJobRepo.save(j);
+            log.warn("Scan #{} marqué INTERRUPTED (redémarrage).", j.getId());
+        }
+    }
+
+    /** Stops the running scan: no new file is started, files in progress finish normally. */
+    public boolean requestCancel() {
+        if (!scanInProgress.get()) return false;
+        cancelRequested.set(true);
+        log.info("Annulation du scan demandée.");
+        return true;
+    }
+
     public ScanJob startScanJob(String triggerType, String targetDateFolder, boolean forceReanalyze) {
         if (!scanInProgress.compareAndSet(false, true)) {
             throw new IllegalStateException("Un scan est déjà en cours d'exécution.");
         }
+        cancelRequested.set(false);
 
         ScanJob job = new ScanJob();
         job.setTriggerType(triggerType);
@@ -201,7 +237,7 @@ public class ScanOrchestratorService {
             }
 
             Iterator<String> folderIt = folders.iterator();
-            while (true) {
+            while (!cancelRequested.get()) {
                 List<SmbNasService.DiscoveredAudio> batch;
                 if (!batches.isEmpty()) {
                     batch = batches.remove(0);
@@ -223,14 +259,27 @@ public class ScanOrchestratorService {
                 batch.sort(Comparator.comparing(SmbNasService.DiscoveredAudio::fileName).reversed());
 
                 for (SmbNasService.DiscoveredAudio item : batch) {
+                    if (cancelRequested.get()) break;
                     discovered.incrementAndGet();
                     if (alreadyDone.contains(item.remotePath())) {
                         skipped.incrementAndGet();
                         live.skipped(item.dateFolder());
                         continue;
                     }
+                    if (item.fileSizeBytes() > 0 && item.fileSizeBytes() < minAudioBytes) {
+                        // Ringing / immediate hang-up: no download, no AI
+                        AudioRecording rec = saveTooShort(item);
+                        analyzed.incrementAndGet();
+                        live.finish(item.remotePath(), rec.getId(), item.fileName(), item.dateFolder(), "NO_SPEECH", 0, rec.getDurationSec(), false);
+                        progress.run();
+                        continue;
+                    }
                     inFlight.acquire();
                     workers.submit(() -> {
+                        if (cancelRequested.get()) {
+                            inFlight.release();
+                            return;
+                        }
                         live.begin(item.remotePath(), item.fileName(), item.dateFolder(), item.fileSizeBytes());
                         try {
                             AudioRecording rec = processOne(session, item);
@@ -252,17 +301,18 @@ public class ScanOrchestratorService {
 
             workers.shutdown();
             workers.awaitTermination(7, TimeUnit.DAYS);
+            boolean cancelled = cancelRequested.get();
 
             synchronized (job) {
                 job.setTotalDiscovered(discovered.get());
                 job.setSkippedExisting(skipped.get());
                 job.setNewlyAnalyzed(analyzed.get());
                 job.setFraudFound(fraud.get());
-                job.setStatus("COMPLETED");
+                job.setStatus(cancelled ? "CANCELLED" : "COMPLETED");
                 job.setFinishedAt(Instant.now());
                 job.setMessage(String.format(
-                        "Scan terminé (%s) : %d analysé(s), %d ignoré(s) (déjà scannés), %d erreur(s), %d alerte(s) fraude détectée(s).",
-                        sourceUsed, analyzed.get(), skipped.get(), failed.get(), fraud.get()));
+                        "%s (%s) : %d analysé(s), %d ignoré(s) (déjà scannés), %d erreur(s), %d alerte(s) fraude détectée(s).",
+                        cancelled ? "Scan annulé" : "Scan terminé", sourceUsed, analyzed.get(), skipped.get(), failed.get(), fraud.get()));
                 scanJobRepo.save(job);
             }
         } catch (Exception ex) {
@@ -278,8 +328,30 @@ public class ScanOrchestratorService {
                 scanJobRepo.save(job);
             }
         } finally {
+            cancelRequested.set(false);
             scanInProgress.set(false);
         }
+    }
+
+    private AudioRecording saveTooShort(SmbNasService.DiscoveredAudio item) {
+        AudioRecording rec = recordingRepo.findByRemotePath(item.remotePath()).orElseGet(AudioRecording::new);
+        fillFileInfo(rec, item, null);
+        rec.setTranscript("");
+        rec.setSegmentsJson("[]");
+        rec.setMatchesJson("[]");
+        rec.setVerdict("NO_SPEECH");
+        rec.setFraudDetected(false);
+        rec.setRiskScore(0);
+        rec.setSemanticScore(0);
+        rec.setMatchedListe1Count(0);
+        rec.setMatchedListe2Count(0);
+        rec.setMatchedKeywordsSummary("");
+        rec.setAlertSummary(null);
+        rec.setSpeechSec(0.0);
+        rec.setAiExplanation("Fichier trop court (" + item.fileSizeBytes() + " octets) : sonnerie ou appel raccroché.");
+        rec.setEngineUsed("size-prefilter");
+        rec.setAnalyzedAt(Instant.now());
+        return recordingRepo.save(rec);
     }
 
     /** Downloads, analyzes and stores one audio. */
@@ -301,6 +373,7 @@ public class ScanOrchestratorService {
             errRec.setVerdict("ERROR");
             errRec.setFraudDetected(false);
             errRec.setAiExplanation("Erreur lors de l'analyse audio : " + fileEx.getMessage());
+            RecordingEnricher.refreshDerived(errRec, objectMapper);
             errRec.setAnalyzedAt(Instant.now());
             try {
                 recordingRepo.save(errRec);
@@ -313,6 +386,7 @@ public class ScanOrchestratorService {
 
     private static void fillFileInfo(AudioRecording rec, SmbNasService.DiscoveredAudio item, Path cachedAudio) {
         rec.setFileName(item.fileName());
+        RecordingEnricher.parseCallMetadata(rec, ZoneId.systemDefault());
         rec.setDateFolder(item.dateFolder());
         rec.setRemotePath(item.remotePath());
         if (cachedAudio != null) rec.setLocalCachePath(cachedAudio.toString());
@@ -327,15 +401,7 @@ public class ScanOrchestratorService {
      */
     public AudioRecording reanalyzeRecording(Long id) throws Exception {
         AudioRecording rec = recordingRepo.findById(id).orElseThrow();
-        Path audio = rec.getLocalCachePath() != null ? Paths.get(rec.getLocalCachePath()) : null;
-        if (audio == null || !Files.isRegularFile(audio) || Files.size(audio) == 0) {
-            SmbNasService.DiscoveredAudio item = smbNasService.locate(rec)
-                    .orElseThrow(() -> new IllegalStateException("Fichier source introuvable pour cet appel (" + rec.getRemotePath() + ")."));
-            try (SmbNasService.ScanSession session = smbNasService.openScanSession(1)) {
-                audio = session.download(item);
-            }
-            rec.setLocalCachePath(audio.toString());
-        }
+        Path audio = audioCache.ensureLocal(rec);
         try {
             JsonNode aiResult = aiClientService.analyzeAudioFile(audio);
             populateRecordingFromAiJson(rec, aiResult);
@@ -343,6 +409,7 @@ public class ScanOrchestratorService {
             rec.setVerdict("ERROR");
             rec.setFraudDetected(false);
             rec.setAiExplanation("Erreur lors de l'analyse audio : " + ex.getMessage());
+            RecordingEnricher.refreshDerived(rec, objectMapper);
             rec.setAnalyzedAt(Instant.now());
             recordingRepo.save(rec);
             throw ex;
@@ -371,6 +438,7 @@ public class ScanOrchestratorService {
         rec.setRemotePath("upload://" + effectiveFolder + "/" + uniqueFileName);
         rec.setLocalCachePath(savedPath.toString());
         rec.setSourceType("MANUAL_UPLOAD");
+        RecordingEnricher.parseCallMetadata(rec, ZoneId.systemDefault());
         rec.setFileSizeBytes(Files.size(savedPath));
         rec.setFileLastModified(Instant.now());
         populateRecordingFromAiJson(rec, aiResult);
@@ -378,19 +446,53 @@ public class ScanOrchestratorService {
         return recordingRepo.save(rec);
     }
 
-    public int reEvaluateAllExistingTranscripts() throws Exception {
-        List<AudioRecording> all = recordingRepo.findAll();
-        int updated = 0;
-        for (AudioRecording rec : all) {
-            if (rec.getTranscript() == null || "ERROR".equals(rec.getVerdict())) {
-                continue;
-            }
-            JsonNode aiResult = aiClientService.reAnalyzeTranscript(rec.getTranscript(), rec.getSegmentsJson());
-            populateRecordingFromAiJson(rec, aiResult);
-            recordingRepo.save(rec);
-            updated++;
+    /**
+     * Re-scores every stored transcript with the current dictionary and engine, in the background,
+     * 100 rows at a time (keyset pagination). Progress: {@link #reEvaluationStatus()}.
+     */
+    public Map<String, Object> startReEvaluation() {
+        if (!reEvalRunning.compareAndSet(false, true)) {
+            throw new IllegalStateException("Une ré-évaluation est déjà en cours.");
         }
-        return updated;
+        long total = recordingRepo.countReEvaluable();
+        reEvalState.clear();
+        reEvalState.putAll(Map.of("running", true, "total", total, "done", 0, "failed", 0, "startedAt", Instant.now().toString()));
+        CompletableFuture.runAsync(() -> {
+            int done = 0, failed = 0;
+            long afterId = 0;
+            try {
+                while (true) {
+                    List<AudioRecording> batch = recordingRepo.findReEvaluationBatch(afterId, PageRequest.of(0, 100));
+                    if (batch.isEmpty()) break;
+                    for (AudioRecording rec : batch) {
+                        afterId = rec.getId();
+                        try {
+                            JsonNode aiResult = aiClientService.reAnalyzeTranscript(rec.getTranscript(), rec.getSegmentsJson());
+                            populateRecordingFromAiJson(rec, aiResult);
+                            done++;
+                        } catch (Exception ex) {
+                            failed++;
+                            log.warn("Ré-évaluation de #{} impossible : {}", rec.getId(), ex.getMessage());
+                        }
+                    }
+                    recordingRepo.saveAll(batch);
+                    reEvalState.put("done", done);
+                    reEvalState.put("failed", failed);
+                }
+                reEvalState.put("message", done + " transcription(s) ré-évaluée(s)" + (failed > 0 ? ", " + failed + " échec(s)." : "."));
+            } catch (Exception ex) {
+                reEvalState.put("message", "Ré-évaluation interrompue : " + ex.getMessage());
+            } finally {
+                reEvalState.put("running", false);
+                reEvalState.put("finishedAt", Instant.now().toString());
+                reEvalRunning.set(false);
+            }
+        });
+        return reEvaluationStatus();
+    }
+
+    public Map<String, Object> reEvaluationStatus() {
+        return new LinkedHashMap<>(reEvalState);
     }
 
     private void populateRecordingFromAiJson(AudioRecording rec, JsonNode ai) throws Exception {
@@ -407,19 +509,16 @@ public class ScanOrchestratorService {
         JsonNode matchesNode = ai.path("keyword_matches");
         rec.setMatchesJson(objectMapper.writeValueAsString(matchesNode));
 
-        Set<String> distinctKw = new LinkedHashSet<>();
-        if (matchesNode.isArray()) {
-            for (JsonNode m : matchesNode) {
-                String kw = m.path("keyword").asText("");
-                if (!kw.isBlank()) distinctKw.add(kw);
-            }
-        }
-        rec.setMatchedKeywordsSummary(String.join(", ", distinctKw));
+        rec.setMatchedKeywordsSummary(RecordingEnricher.keywordSummary(matchesNode));
         rec.setSemanticCategoriesJson(objectMapper.writeValueAsString(ai.path("semantic_categories")));
         rec.setSemanticSignalsJson(objectMapper.writeValueAsString(ai.path("semantic_signals")));
         rec.setAiExplanation(ai.path("ai_explanation").asText(""));
         rec.setPotentialFalsePositiveHint(ai.path("potential_false_positive_hint").asBoolean(false));
         rec.setEngineUsed(ai.path("engine_used").asText("local-hybrid-fr-v1"));
+        rec.setTranscriptConfidence(ai.hasNonNull("transcript_confidence") ? ai.get("transcript_confidence").asDouble() : null);
+        if (ai.hasNonNull("speech_sec")) rec.setSpeechSec(ai.get("speech_sec").asDouble());
+        rec.setLlmReview(ai.hasNonNull("llm_review") ? ai.get("llm_review").asText() : null);
+        rec.setAlertSummary(RecordingEnricher.alertSummary(rec.getVerdict(), matchesNode, ai.path("semantic_signals"), rec.getAiExplanation()));
         rec.setAnalyzedAt(Instant.now());
     }
 

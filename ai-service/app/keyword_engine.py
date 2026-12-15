@@ -135,44 +135,93 @@ FRENCH_INFLECTION_PREFIXES: Dict[str, Tuple[str, ...]] = {
 WORD_TOKEN_RE = re.compile(r"[A-Za-zÀ-ÖØ-öø-ÿ0-9_]+", re.UNICODE)
 
 
-# Everyday phrasings that contain a keyword but are not suspicious ("ça vous arrange ?").
-# Key = normalized keyword; value = regex on the normalized segment text, tested around the match.
-BENIGN_CONTEXTS = {
-    "arrange": re.compile(r"\b(ca|cela|si ca|si cela)\s+(vous|nous|te|me|m|t|lui|leur)\s*'?\s*arrang"),
-    "arranger": re.compile(r"\b(ca|cela|si ca|si cela)\s+(vous|nous|te|me|m|t|lui|leur)\s*'?\s*arrang"),
+# ------------------------------------------------------------------------------
+# Tiers: how much a keyword means on its own.
+#  STRONG    : a fraud indicator by itself (cash, pourboire, WhatsApp...)
+#  MEDIUM    : suspicious, but needs a clear hearing (virement, cadeau, Facebook...)
+#  AMBIGUOUS : everyday / telecom vocabulary (photo, facturation, profil, réserve...):
+#              only counts when the surrounding conversation is not technical
+# User keywords that are not listed here are MEDIUM.
+# ------------------------------------------------------------------------------
+KEYWORD_TIERS: Dict[str, str] = {
+    **{k: "STRONG" for k in (
+        "cash", "pourboire", "commission", "rib", "contrepartie", "whatsapp", "tinder",
+        "antidater", "falsifier", "dedommager", "retribuer", "recompenser", "liquide", "pseudo",
+    )},
+    **{k: "MEDIUM" for k in (
+        "virement", "argent", "cadeau", "faveur", "deal", "discret", "secret", "efface", "supprime",
+        "regale", "facebook", "perso", "prive", "masque", "compenser", "negocier", "soigner",
+        "exclusivite", "privilegie", "ascenseur", "simuler", "reutiliser", "couvrir", "balancer",
+    )},
+    **{k: "AMBIGUOUS" for k in (
+        "photo", "profil", "facturation", "depanne", "reserve", "arrange", "arrangement", "geste",
+        "recharge", "bip", "indicatif", "trace", "raccroche", "ailleurs", "convenu", "promis",
+        "habitue", "motiver", "gagnant", "coincer", "virer", "previens",
+    )},
+}
+TIER_POINTS = {"STRONG": 70.0, "MEDIUM": 45.0, "AMBIGUOUS": 22.0}
+
+# Field-operations vocabulary: an ambiguous word surrounded by it is almost always legitimate
+TECH_CONTEXT_RE = re.compile(
+    r"\b(box|freebox|livebox|bbox|fibre|optique|pto|prise|boitier|onu|routeur|modem|debit|cable|cables|"
+    r"technicien|intervention|rendez vous|rdv|raccordement|raccorde|poteau|chambre|armoire|pm|pbo|soudure|"
+    r"ligne|operateur|orange|sfr|bouygues|free|kyntus|installation|installe|mesure|reflecto|signal|wifi|"
+    r"client|abonnement|contrat|facture|ticket|adresse|etage|appartement|immeuble|gaine|compteur|"
+    r"chantier|travaux|etiquette|photos? (du|de la|des|de l)|connexion|internet|"
+    r"batterie|messagerie|creneau|planning|superviseur)\b"
+)
+
+# Everyday phrasings that contain a keyword but are not suspicious. Tested on the normalized
+# token window around the occurrence ("ça vous arrange" -> "ca vous arrange").
+BENIGN_PATTERNS: Dict[str, List[re.Pattern]] = {
+    "arrange": [re.compile(r"\b(ca|cela|si ca|si cela|qui|quand)\s+(vous|nous|te|me|m|t|lui|leur|les)\s+arrang")],
+    "arrangement": [re.compile(r"\barrangement\s+(des|du|de la|de l)\s+(cables?|fils?|equipements?|meubles?)")],
+    "ailleurs": [re.compile(r"\b(d|par)\s+ailleurs\b")],
+    "geste": [re.compile(r"\bgeste\s+commercial")],
+    "bip": [re.compile(r"\b(apres|au|le|du)\s+bip\b|\bbip\s+sonore")],
+    "raccroche": [re.compile(r"\b(je|on|vous|nous|ne)\s+(vous\s+)?raccroch|\braccrochez\s+pas|\bpas\s+raccroch")],
+    "convenu": [re.compile(r"\bcomme\s+convenu|\bc est\s+convenu|\brendez vous\s+convenu")],
+    "previens": [re.compile(r"\b(je|on)\s+(vous|te|le|la|les)\s+previen|\bprevenu\s+(le|la|les)\s+client")],
+    "reserve": [re.compile(r"\bsous\s+reserve|\breserv\w*\s+(un|le|une|la|votre|ton)\s+(creneau|rendez|rdv|technicien|intervention|place)")],
+    "facturation": [re.compile(r"\b(service|adresse|erreur|probleme|date|cycle)\s+(de\s+)?facturation|\bfacturation\s+(client|mensuelle|de l abonnement|de la ligne)")],
+    "depanne": [re.compile(r"\bdepann\w*\s+(la|le|une|un|votre|sa|ta)\s+(ligne|box|client|connexion|installation|fibre|internet)|\b(intervention|ticket|demande)\s+de\s+depannage")],
+    "profil": [re.compile(r"\bprofil\s+(client|technicien|de ligne|vdsl|adsl|fibre|wifi)")],
+    "photo": [re.compile(r"\b(prendre|prends|prenez|envoyer|envoie|envoyez|faire|fais|faites)\s+(une|des|la|les)\s+photos?|\bphotos?\s+(du|de la|des|de l)\b")],
+    "recharge": [re.compile(r"\brecharg\w*\s+(le|la|mon|ma|ton|ta|son|sa|votre)\s+(telephone|portable|batterie|tel)")],
+    "trace": [re.compile(r"\btrac\w*\s+(le|la|du|de la)\s+(cable|ligne|parcours|reseau|fourreau)")],
+    "virer": [re.compile(r"\bvirer?\s+(a|sur la)\s+(gauche|droite)")],
+    "prive": [re.compile(r"\b(chemin|parking|domaine|terrain|propriete|voie|residence|jardin)\s+prive")],
+    "masque": [re.compile(r"\bnumero\s+masque\s+(du|de la)\s+client|\bmasque\s+(chirurgical|de protection)")],
+    "supprime": [re.compile(r"\bsupprim\w*\s+(le|la|les|ce|cette)\s+(message|mail|email|ticket|doublon|alarme)")],
+    "efface": [re.compile(r"\beffac\w*\s+(le|la|les|ce|cette)\s+(message|messagerie|ecran|tableau)")],
 }
 
-
-def _is_benign(norm_kw: str, norm_seg: str, start: int, end: int) -> bool:
-    rx = BENIGN_CONTEXTS.get(norm_kw)
-    if rx is None:
-        return False
-    window = norm_seg[max(0, start - 30): end + 5]
-    return bool(rx.search(window))
-
-
-def _time_at(seg: TranscriptSegment, char_index: int) -> float:
-    """Whisper only times whole segments: estimate a word's time from its position in the segment text."""
-    text_len = max(1, len(seg.text))
-    span = max(0.0, seg.end_sec - seg.start_sec)
-    ratio = min(1.0, max(0.0, char_index / text_len))
-    return round(seg.start_sec + span * ratio, 2)
+# Words Whisper produces when it mishears telecom vocabulary on 8 kHz phone audio
+MISHEARD_PATTERNS: Dict[str, List[re.Pattern]] = {
+    # "Freebox", "Livebox", "sur site" -> "Facebook"
+    "facebook": [re.compile(r"\b(box|freebox|livebox|bbox|free|fibre|site|technicien|intervention|routeur|modem|wifi|internet)\b")],
+    # "partenaire d'Orange" -> "partenaire d'arrange"
+    "arrange": [re.compile(r"\bd\s+arrange\b|\b(partenaire|chez|operateur|reseau|technicien|client|box|agence)s?\s+(d\s+)?arrange\b")],
+    "arrangement": [re.compile(r"\b(chez|de|d)\s+arrangement\b")],
+    # "Tinder" is a classic mis-hearing of "tendre" / "teinter" / "tiens deux"
+    "tinder": [re.compile(r"\b(cable|fil|tirer|tire|fibre)\b")],
+}
 
 
 def get_default_keywords() -> List[KeywordInput]:
     items: List[KeywordInput] = []
     seen = set()
-    for term in DEFAULT_LISTE_1:
-        norm = strip_accents(term.strip())
-        if norm and norm not in seen:
-            seen.add(norm)
-            items.append(KeywordInput(term=term.strip(), list_name="LISTE_1", active=True))
-    for term in DEFAULT_LISTE_2:
-        norm = strip_accents(term.strip())
-        if norm and norm not in seen:
-            seen.add(norm)
-            items.append(KeywordInput(term=term.strip(), list_name="LISTE_2", active=True))
+    for list_name, terms in (("LISTE_1", DEFAULT_LISTE_1), ("LISTE_2", DEFAULT_LISTE_2)):
+        for term in terms:
+            norm = strip_accents(term.strip())
+            if norm and norm not in seen:
+                seen.add(norm)
+                items.append(KeywordInput(term=term.strip(), list_name=list_name, active=True))
     return items
+
+
+def tier_of(norm_kw: str) -> str:
+    return KEYWORD_TIERS.get(norm_kw, "MEDIUM")
 
 
 def _token_matches_keyword(norm_token: str, norm_kw: str) -> Optional[str]:
@@ -246,84 +295,173 @@ def _token_matches_keyword(norm_token: str, norm_kw: str) -> Optional[str]:
     return None
 
 
+class _Token:
+    __slots__ = ("raw", "norm", "start", "end", "prob", "seg")
+
+    def __init__(self, raw, norm, start, end, prob, seg):
+        self.raw, self.norm, self.start, self.end, self.prob, self.seg = raw, norm, start, end, prob, seg
+
+
+def _tokenize(segments: List[TranscriptSegment]) -> List[_Token]:
+    """Flat token stream with real word timing/probability when Whisper gave words,
+    otherwise times estimated from the character position inside the segment."""
+    tokens: List[_Token] = []
+    for si, seg in enumerate(segments):
+        text = (seg.text or "").strip()
+        if not text:
+            continue
+        if seg.words:
+            for w in seg.words:
+                for m in WORD_TOKEN_RE.finditer(w.w):
+                    tokens.append(_Token(m.group(0), strip_accents(m.group(0)), w.s, w.e, w.p, si))
+            continue
+        span = max(0.0, seg.end_sec - seg.start_sec)
+        n = max(1, len(text))
+        for m in WORD_TOKEN_RE.finditer(text):
+            t0 = seg.start_sec + span * m.start() / n
+            t1 = seg.start_sec + span * m.end() / n
+            tokens.append(_Token(m.group(0), strip_accents(m.group(0)), round(t0, 2), round(t1, 2), None, si))
+    return tokens
+
+
+def _context(tokens: List[_Token], i: int, j: int, before: int = 18, after: int = 18) -> str:
+    lo, hi = max(0, i - before), min(len(tokens), j + after)
+    text = " ".join(t.raw for t in tokens[lo:hi])
+    return ("… " if lo > 0 else "") + text + (" …" if hi < len(tokens) else "")
+
+
+def _window_norm(tokens: List[_Token], i: int, j: int, before: int = 12, after: int = 8) -> str:
+    return " ".join(t.norm for t in tokens[max(0, i - before): min(len(tokens), j + after)])
+
+
+def assess_occurrence(norm_kw: str, tier: str, window: str, prob: Optional[float]) -> Tuple[str, float, str]:
+    """(assessment, weight 0..1, reason) for one keyword occurrence."""
+    for rx in MISHEARD_PATTERNS.get(norm_kw, []):
+        if rx.search(window):
+            return "LIKELY_MISHEARD", 0.0, "probable erreur de transcription (vocabulaire télécom autour)"
+    for rx in BENIGN_PATTERNS.get(norm_kw, []):
+        if rx.search(window):
+            return "BENIGN_CONTEXT", 0.1, "tournure courante, sans rapport avec une fraude"
+    if tier == "AMBIGUOUS" and TECH_CONTEXT_RE.search(window):
+        return "BENIGN_CONTEXT", 0.15, "terme métier employé dans un échange technique"
+    if prob is not None:
+        if prob < settings_low():
+            return "LOW_CONFIDENCE", 0.6, f"mot mal entendu (confiance {round(prob * 100)} %)"
+        if prob < settings_medium():
+            return "SUSPECT", 0.85, ""
+    return "SUSPECT", 1.0, ""
+
+
+def settings_low() -> float:
+    from .config import settings
+
+    return settings.LOW_CONFIDENCE
+
+
+def settings_medium() -> float:
+    from .config import settings
+
+    return settings.MEDIUM_CONFIDENCE
+
+
 def scan_keywords_in_segments(
     transcript: str,
     segments: Optional[List[TranscriptSegment]] = None,
     keywords: Optional[List[KeywordInput]] = None,
+    moment_gap_sec: Optional[float] = None,
 ) -> List[KeywordMatchOut]:
+    """Find keyword occurrences, judge each one in its context, then merge them into
+    suspicious moments: one entry per keyword per moment (with an occurrence count)."""
+    from .config import settings
+
+    gap = settings.MOMENT_GAP_SEC if moment_gap_sec is None else moment_gap_sec
     active_keywords = [
         kw for kw in (keywords if keywords is not None else get_default_keywords())
         if kw.active and kw.term.strip()
     ]
     if not transcript.strip() or not active_keywords:
         return []
-
     effective_segments = (
-        segments
-        if segments and len(segments) > 0
-        else [TranscriptSegment(start_sec=0.0, end_sec=0.0, text=transcript)]
+        segments if segments else [TranscriptSegment(start_sec=0.0, end_sec=0.0, text=transcript)]
     )
+    tokens = _tokenize(effective_segments)
+    if not tokens:
+        return []
 
-    # Pre-normalize active keywords (supporting both single-word and multi-word custom expressions)
-    single_word_rules: List[Tuple[str, str, str]] = []  # (original_term, norm_term, list_name)
-    multi_word_rules: List[Tuple[str, str, str]] = []
-
+    single_rules: List[Tuple[str, str, str]] = []
+    multi_rules: List[Tuple[str, List[str], str]] = []
     for kw in active_keywords:
-        clean_term = kw.term.strip()
-        norm_term = strip_accents(clean_term)
-        if " " in norm_term or "-" in norm_term:
-            multi_word_rules.append((clean_term, norm_term, kw.list_name))
-        else:
-            single_word_rules.append((clean_term, norm_term, kw.list_name))
-
-    matches: List[KeywordMatchOut] = []
-
-    for seg in effective_segments:
-        seg_text = seg.text.strip()
-        if not seg_text:
+        term = kw.term.strip()
+        parts = [strip_accents(p) for p in WORD_TOKEN_RE.findall(term)]
+        if not parts:
             continue
-        seg = TranscriptSegment(start_sec=seg.start_sec, end_sec=seg.end_sec, text=seg_text)
-        norm_seg_full = strip_accents(seg_text)
+        if len(parts) > 1:
+            multi_rules.append((term, parts, kw.list_name))
+        else:
+            single_rules.append((term, parts[0], kw.list_name))
 
-        # 1. Single-word token matching
-        for token_match in WORD_TOKEN_RE.finditer(seg_text):
-            raw_token = token_match.group(0)
-            norm_token = strip_accents(raw_token)
-            for orig_term, norm_kw, list_name in single_word_rules:
-                m_type = _token_matches_keyword(norm_token, norm_kw)
-                if m_type and _is_benign(norm_kw, norm_seg_full, token_match.start(), token_match.end()):
-                    break
-                if m_type:
-                    matches.append(
-                        KeywordMatchOut(
-                            keyword=orig_term,
-                            matched_text=raw_token,
-                            list_name=list_name,
-                            match_type=m_type,
-                            timestamp_sec=_time_at(seg, token_match.start()),
-                            end_timestamp_sec=_time_at(seg, token_match.end()),
-                            context_snippet=seg_text,
-                        )
-                    )
-                    break
+    raw: List[KeywordMatchOut] = []
 
-        # 2. Multi-word phrase matching (for future upgraded expressions added by user)
-        if multi_word_rules:
-            norm_seg = strip_accents(seg_text)
-            for orig_term, norm_phrase, list_name in multi_word_rules:
-                pattern = r"\b" + re.escape(norm_phrase) + r"\b"
-                found = re.search(pattern, norm_seg)
-                if found:
-                    matches.append(
-                        KeywordMatchOut(
-                            keyword=orig_term,
-                            matched_text=orig_term,
-                            list_name=list_name,
-                            match_type="EXACT",
-                            timestamp_sec=_time_at(seg, found.start()),
-                            end_timestamp_sec=_time_at(seg, found.end()),
-                            context_snippet=seg_text,
-                        )
-                    )
+    def add(term, norm_kw, list_name, m_type, i, j):
+        first, last = tokens[i], tokens[j - 1]
+        probs = [t.prob for t in tokens[i:j] if t.prob is not None]
+        prob = min(probs) if probs else None
+        tier = tier_of(norm_kw)
+        assessment, weight, reason = assess_occurrence(norm_kw, tier, _window_norm(tokens, i, j), prob)
+        raw.append(
+            KeywordMatchOut(
+                keyword=term,
+                matched_text=" ".join(t.raw for t in tokens[i:j]),
+                list_name=list_name,
+                match_type=m_type,
+                timestamp_sec=round(first.start, 2),
+                end_timestamp_sec=round(max(last.end, first.start), 2),
+                context_snippet=_context(tokens, i, j),
+                confidence=round(prob, 3) if prob is not None else None,
+                tier=tier,
+                assessment=assessment,
+                reason=reason,
+                weight=weight,
+            )
+        )
 
-    return matches
+    for i, tok in enumerate(tokens):
+        for term, norm_kw, list_name in single_rules:
+            m_type = _token_matches_keyword(tok.norm, norm_kw)
+            if m_type:
+                add(term, norm_kw, list_name, m_type, i, i + 1)
+                break
+        for term, parts, list_name in multi_rules:
+            n = len(parts)
+            if i + n <= len(tokens) and all(tokens[i + k].norm == parts[k] for k in range(n)):
+                add(term, " ".join(parts), list_name, "EXACT", i, i + n)
+
+    return merge_into_moments(raw, gap)
+
+
+def merge_into_moments(matches: List[KeywordMatchOut], gap: float) -> List[KeywordMatchOut]:
+    """Group occurrences closer than `gap` seconds into one moment, and keep one entry per
+    keyword per moment (the most incriminating one), counting the repetitions."""
+    if not matches:
+        return []
+    ordered = sorted(matches, key=lambda m: m.timestamp_sec)
+    moment_id = 0
+    last_end = None
+    for m in ordered:
+        if last_end is not None and m.timestamp_sec - last_end > gap:
+            moment_id += 1
+        m.moment_id = moment_id
+        last_end = max(last_end or 0.0, m.end_timestamp_sec)
+
+    best: Dict[Tuple[int, str], KeywordMatchOut] = {}
+    for m in ordered:
+        key = (m.moment_id, strip_accents(m.keyword))
+        cur = best.get(key)
+        if cur is None:
+            best[key] = m
+            continue
+        count = cur.occurrences + 1
+        winner = m if m.weight > cur.weight else cur
+        winner.occurrences = count
+        best[key] = winner
+    return sorted(best.values(), key=lambda m: (m.moment_id, m.timestamp_sec))

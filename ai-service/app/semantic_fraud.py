@@ -7,7 +7,7 @@ from typing import List, Optional, Tuple
 import httpx
 
 from .config import settings
-from .keyword_engine import strip_accents
+from .keyword_engine import TIER_POINTS, strip_accents
 from .schemas import KeywordMatchOut, SemanticSignalOut, TranscriptSegment
 
 logger = logging.getLogger("detectaud.semantic")
@@ -72,13 +72,6 @@ KEYWORD_TYPOLOGY_MAP = {
     },
 }
 
-# Words that sometimes appear in standard administrative/technical calls when isolated
-AMBIGUOUS_SINGLETON_WORDS = {"facturation", "photo", "profil", "reserve", "depanne"}
-BENIGN_ADMIN_CONTEXT_RE = re.compile(
-    r"\b(service facturation|service client|ticket|boitier|fibre|prise optique|support technique|facture mensuelle|espace client|dossier technique)\b"
-)
-
-
 class LocalCustomCamembertClassifier:
     """
     Loads a locally fine-tuned CamemBERT fraud classifier from disk if trained by Kyntus
@@ -136,20 +129,34 @@ class LocalCustomCamembertClassifier:
 camembert_classifier = LocalCustomCamembertClassifier()
 
 
-def _query_local_ollama(transcript: str) -> Optional[Tuple[int, str]]:
-    """
-    Optional connector to a 100% local Ollama container on the internal network.
-    Only runs if LOCAL_OLLAMA_URL is explicitly configured.
-    """
+def _fmt_time(sec: float) -> str:
+    sec = max(0, int(sec))
+    return f"{sec // 60:02d}:{sec % 60:02d}"
+
+
+def _query_local_ollama(transcript: str, keyword_matches: List[KeywordMatchOut], signals: List[SemanticSignalOut]) -> Optional[dict]:
+    """Second opinion of a local LLM, ONLY for calls already flagged. Returns
+    {"classification": FRAUD|LEGIT|TRANSCRIPTION_ERROR, "confidence": 0..1, "explanation": str}."""
     if not settings.LOCAL_OLLAMA_URL or not transcript.strip():
         return None
-
+    excerpts = []
+    for m in keyword_matches:
+        if m.assessment in ("SUSPECT", "LOW_CONFIDENCE"):
+            conf = f", confiance {round(m.confidence * 100)} %" if m.confidence is not None else ""
+            excerpts.append(f"- [{_fmt_time(m.timestamp_sec)}] mot « {m.matched_text} »{conf} : {m.context_snippet}")
+    for sg in signals:
+        excerpts.append(f"- [{_fmt_time(sg.timestamp_sec)}] {sg.label} : {sg.excerpt}")
     prompt = (
-        "Tu es un auditeur anti-fraude interne pour des appels téléphoniques en français. "
-        "Analyse cette transcription et détermine s'il y a suspicion de fraude, pot-de-vin, "
-        "arrangement en espèces/virement, contournement vers WhatsApp/numéro personnel, ou falsification. "
-        'Réponds UNIQUEMENT en JSON valide: {"semantic_score": <0-100>, "explanation": "<1 phrase courte en français>"}\n\n'
-        f"Transcription:\n{transcript[:2500]}"
+        "Tu es auditeur anti-fraude chez Kyntus, sous-traitant fibre partenaire d'Orange. Les appels sont entre "
+        "techniciens, clients et collègues ; la transcription automatique (audio téléphone 8 kHz) contient des "
+        "erreurs (ex. « Freebox » ou « sur site » transcrits « Facebook », « d'Orange » transcrit « d'arrange »). "
+        "Fraude = paiement ou cadeau hors circuit, demande de passer par WhatsApp/numéro perso pour éviter "
+        "l'enregistrement, falsification de compte-rendu ou de date, arrangement contre contrepartie.\n"
+        "Passages signalés :\n" + "\n".join(excerpts[:8]) + "\n\n"
+        f"Transcription (début) :\n{transcript[:2500]}\n\n"
+        "Classe l'appel. Réponds UNIQUEMENT en JSON : "
+        '{"classification": "FRAUD" | "LEGIT" | "TRANSCRIPTION_ERROR", "confidence": <0..1>, '
+        '"explanation": "<une phrase courte en français>"}'
     )
     try:
         resp = httpx.post(
@@ -159,19 +166,52 @@ def _query_local_ollama(transcript: str) -> Optional[Tuple[int, str]]:
                 "prompt": prompt,
                 "stream": False,
                 "format": "json",
-                "options": {"temperature": 0.1},
+                "options": {"temperature": 0.1, "num_predict": 160},
             },
-            timeout=12.0,
+            timeout=settings.LOCAL_OLLAMA_TIMEOUT_SEC,
         )
         if resp.status_code == 200:
-            raw = resp.json().get("response", "{}")
-            parsed = json.loads(raw)
-            score = max(0, min(100, int(parsed.get("semantic_score", 0))))
-            explanation = str(parsed.get("explanation", "")).strip()
-            return score, explanation
+            parsed = json.loads(resp.json().get("response", "{}"))
+            cls = str(parsed.get("classification", "")).upper().strip()
+            if cls not in ("FRAUD", "LEGIT", "TRANSCRIPTION_ERROR"):
+                return None
+            conf = float(parsed.get("confidence", 0.0) or 0.0)
+            return {
+                "classification": cls,
+                "confidence": max(0.0, min(1.0, conf if conf <= 1 else conf / 100)),
+                "explanation": str(parsed.get("explanation", "")).strip(),
+            }
     except Exception as exc:
-        logger.debug("Local Ollama not reachable (%s), continuing with built-in engine.", exc)
+        logger.info("Local Ollama review skipped (%s)", exc)
     return None
+
+
+def keyword_risk(keyword_matches: List[KeywordMatchOut]) -> Tuple[float, set, bool]:
+    """Risk points from keywords: the strongest distinct keyword counts fully, the next ones
+    less and less (repetition never inflates the score). Returns (points, categories, has_certain_strong)."""
+    best: dict = {}
+    moments: dict = {}
+    for m in keyword_matches:
+        norm = strip_accents(m.keyword)
+        pts = TIER_POINTS.get(m.tier, 45.0) * m.weight
+        best[norm] = max(best.get(norm, 0.0), pts)
+        if m.weight >= 0.5:
+            moments.setdefault(norm, set()).add(m.moment_id)
+    ranked = sorted(best.values(), reverse=True)
+    if not ranked or ranked[0] <= 0:
+        return 0.0, set(), False
+    points = ranked[0] + 0.5 * (ranked[1] if len(ranked) > 1 else 0) + 0.3 * sum(ranked[2:])
+    # The same word coming back in several separate moments is a (small) aggravating factor
+    points += min(10.0, 4.0 * sum(max(0, len(v) - 1) for v in moments.values()))
+    cats = set()
+    for norm, pts in best.items():
+        if pts >= 20:
+            for cat, kw_set in KEYWORD_TYPOLOGY_MAP.items():
+                if norm in kw_set:
+                    cats.add(cat)
+    points += 8.0 * max(0, len(cats) - 1)
+    strong_certain = any(m.tier == "STRONG" and m.assessment == "SUSPECT" and m.weight >= 0.85 for m in keyword_matches)
+    return min(100.0, points), cats, strong_certain
 
 
 def analyze_fraud_semantics(
@@ -179,175 +219,134 @@ def analyze_fraud_semantics(
     keyword_matches: List[KeywordMatchOut],
     segments: Optional[List[TranscriptSegment]] = None,
 ) -> dict:
-    effective_segments = (
-        segments
-        if segments and len(segments) > 0
-        else [TranscriptSegment(start_sec=0.0, end_sec=0.0, text=transcript)]
-    )
+    effective_segments = segments if segments else [TranscriptSegment(start_sec=0.0, end_sec=0.0, text=transcript)]
 
+    # 1. Coded / paraphrased fraud patterns (no keyword needed)
     signals: List[SemanticSignalOut] = []
     categories_set = set()
-    norm_full = strip_accents(transcript)
-
-    # 1. Scan segments for coded/paraphrased fraud patterns (even without LISTE 1/2 keywords!)
     for seg in effective_segments:
         norm_seg = strip_accents(seg.text)
         for cat, label, regex, conf in CODED_FRAUD_PATTERNS:
             if re.search(regex, norm_seg):
                 categories_set.add(cat)
-                signals.append(
-                    SemanticSignalOut(
-                        category=cat,
-                        label=label,
-                        confidence=conf,
-                        excerpt=seg.text,
-                        timestamp_sec=seg.start_sec,
-                    )
-                )
+                signals.append(SemanticSignalOut(category=cat, label=label, confidence=conf, excerpt=seg.text, timestamp_sec=seg.start_sec))
 
-    # 2. Classify typology of matched keywords (LISTE_1 & LISTE_2 have EQUAL weight)
-    unique_norm_keywords = {strip_accents(m.keyword) for m in keyword_matches}
-    for norm_kw in unique_norm_keywords:
-        for cat, kw_set in KEYWORD_TYPOLOGY_MAP.items():
-            if norm_kw in kw_set:
-                categories_set.add(cat)
-
-    # 3. Check benign administrative context hint (only when a single ambiguous word like "Facturation" matched)
-    potential_fp_hint = False
-    if (
-        len(unique_norm_keywords) == 1
-        and unique_norm_keywords.issubset(AMBIGUOUS_SINGLETON_WORDS)
-        and len(signals) == 0
-        and BENIGN_ADMIN_CONTEXT_RE.search(norm_full) is not None
-    ):
-        potential_fp_hint = True
-
-    # 4. Compute semantic score (0..100)
-    base_semantic = 0
+    # 2. Keywords, weighted by tier, hearing confidence and context
+    kw_points, kw_cats, strong_certain = keyword_risk(keyword_matches)
+    categories_set |= kw_cats
+    signal_points = 0.0
     if signals:
-        max_conf = max(s.confidence for s in signals)
-        base_semantic = int(round(max_conf * 100))
-        if len(signals) >= 2:
-            base_semantic = min(98, base_semantic + 7)
-    elif unique_norm_keywords:
-        if potential_fp_hint:
-            base_semantic = 35
-        else:
-            # Multi-category co-occurrence (e.g. WhatsApp + Cash, or Efface + Virement) = very strong contextual fraud!
-            base_semantic = min(
-                96,
-                58 + (len(unique_norm_keywords) - 1) * 14 + max(0, len(categories_set) - 1) * 10,
-            )
+        signal_points = max(sg.confidence for sg in signals) * 100 + (7 if len(signals) >= 2 else 0)
+    semantic = signal_points
 
-    engines_used = ["local-hybrid-fr-v1"]
-
-    # 5. Optional custom fine-tuned CamemBERT model boost
+    engines_used = ["local-hybrid-fr-v2"]
     camembert_pred = camembert_classifier.predict(transcript) if transcript.strip() else None
     if camembert_pred is not None:
         engines_used.append("camembert-kyntus-finetuned")
-        _, fraud_prob = camembert_pred
-        camembert_score = int(round(fraud_prob * 100))
-        base_semantic = int(round(0.45 * base_semantic + 0.55 * camembert_score))
+        semantic = 0.45 * semantic + 0.55 * camembert_pred[1] * 100
 
-    # 6. Optional 100% local Ollama LLM reasoning
-    ollama_res = _query_local_ollama(transcript)
-    ollama_explanation = ""
-    if ollama_res is not None:
+    risk = max(kw_points, semantic) + (10 if kw_points >= 20 and semantic >= 60 else 0)
+    risk = int(round(min(100.0, risk)))
+
+    def verdict_for(r: int) -> str:
+        if r >= settings.RISK_ALERT_THRESHOLD:
+            return "FRAUD_ALERT" if kw_points >= semantic else "SUSPECT_AI"
+        if r >= settings.RISK_REVIEW_THRESHOLD:
+            return "TO_REVIEW"
+        return "CLEAN"
+
+    verdict = verdict_for(risk)
+
+    # 3. Local LLM as a second filter, only on flagged calls
+    llm = None
+    if verdict != "CLEAN":
+        llm = _query_local_ollama(transcript, keyword_matches, signals)
+    if llm is not None:
         engines_used.append(f"local-ollama({settings.LOCAL_OLLAMA_MODEL})")
-        o_score, ollama_explanation = ollama_res
-        base_semantic = max(base_semantic, o_score)
+        cls, conf = llm["classification"], llm["confidence"]
+        if cls in ("LEGIT", "TRANSCRIPTION_ERROR") and conf >= 0.75 and not strong_certain and signal_points < 85:
+            risk = min(risk, settings.RISK_REVIEW_THRESHOLD - 1 if verdict == "TO_REVIEW" else settings.RISK_ALERT_THRESHOLD - 1)
+            verdict = verdict_for(risk)
+        elif cls == "FRAUD" and conf >= 0.8 and verdict == "TO_REVIEW":
+            risk = max(risk, settings.RISK_ALERT_THRESHOLD)
+            verdict = "FRAUD_ALERT" if keyword_matches else "SUSPECT_AI"
 
-    # 7. Final Verdict & Equal-Weight Alert Rule:
-    # User Rule A3: LISTE 1 and LISTE 2 have the SAME weight -> immediate FRAUD_ALERT as soon as >= 1 keyword matches!
-    # Plus: if 0 keywords matched, but semantic AI detects coded fraud (>= 75), flag as SUSPECT_AI!
-    has_keyword = len(keyword_matches) > 0
-    if has_keyword:
-        verdict = "FRAUD_ALERT"
-        fraud_detected = True
-        # Equal weight across LISTE 1 and LISTE 2: 1 keyword = min 72 risk score, scaling with distinct hits & context
-        risk_score = min(
-            100,
-            max(72, 65 + len(unique_norm_keywords) * 10 + (12 if signals else 0) - (12 if potential_fp_hint else 0)),
-        )
-    elif base_semantic >= 75:
-        verdict = "SUSPECT_AI"
-        fraud_detected = True
-        risk_score = base_semantic
-    else:
-        verdict = "CLEAN"
-        fraud_detected = False
-        risk_score = min(30, base_semantic)
-
-    # 8. Build clear human-readable French audit explanation
-    explanation = _build_explanation(
-        keyword_matches=keyword_matches,
-        categories=sorted(categories_set),
-        signals=signals,
-        potential_fp_hint=potential_fp_hint,
-        ollama_explanation=ollama_explanation,
-        verdict=verdict,
+    fraud_detected = verdict in ("FRAUD_ALERT", "SUSPECT_AI")
+    discarded = [m for m in keyword_matches if m.assessment in ("BENIGN_CONTEXT", "LIKELY_MISHEARD")]
+    potential_fp_hint = bool(keyword_matches) and (
+        verdict in ("CLEAN", "TO_REVIEW") or len(discarded) == len(keyword_matches)
     )
 
+    explanation = _build_explanation(keyword_matches, sorted(categories_set), signals, verdict, llm)
     return {
         "fraud_detected": fraud_detected,
         "verdict": verdict,
-        "risk_score": risk_score,
-        "semantic_score": base_semantic,
+        "risk_score": risk,
+        "semantic_score": int(round(min(100.0, semantic))),
         "semantic_categories": sorted(categories_set),
         "semantic_signals": signals,
         "ai_explanation": explanation,
         "potential_false_positive_hint": potential_fp_hint,
         "engine_used": " + ".join(engines_used),
+        "llm_review": llm["classification"] if llm else None,
     }
 
 
 CATEGORY_LABELS_FR = {
-    "TRANSACTION_OCCULTE": "transaction financière ou gratification hors circuit",
-    "CANAL_PRIVE": "bascule vers un canal de communication privé non tracé",
-    "DISSIMULATION": "tentative de dissimulation ou manipulation de trace",
+    "TRANSACTION_OCCULTE": "paiement ou gratification hors circuit",
+    "CANAL_PRIVE": "bascule vers un canal privé non tracé",
+    "DISSIMULATION": "dissimulation ou manipulation de trace",
     "ARRANGEMENT_ILLICITE": "arrangement personnel ou favoritisme",
 }
+
+
+def _quote(m: KeywordMatchOut) -> str:
+    return f"« {m.keyword} » ({_fmt_time(m.timestamp_sec)})"
 
 
 def _build_explanation(
     keyword_matches: List[KeywordMatchOut],
     categories: List[str],
     signals: List[SemanticSignalOut],
-    potential_fp_hint: bool,
-    ollama_explanation: str,
     verdict: str,
+    llm: Optional[dict],
 ) -> str:
-    if ollama_explanation:
-        return ollama_explanation
-
-    if verdict == "CLEAN":
-        return "Aucun mot-clé sensible (Liste 1 / Liste 2) ni schéma conversationnel frauduleux détecté."
-
+    """One or two short sentences: the conclusion, then what was set aside."""
+    kept = [m for m in keyword_matches if m.assessment == "SUSPECT"]
+    unsure = [m for m in keyword_matches if m.assessment == "LOW_CONFIDENCE"]
+    misheard = [m for m in keyword_matches if m.assessment == "LIKELY_MISHEARD"]
+    benign = [m for m in keyword_matches if m.assessment == "BENIGN_CONTEXT"]
     parts: List[str] = []
-    if keyword_matches:
-        distinct_words = []
-        seen = set()
-        for m in keyword_matches:
-            key = f"{m.keyword} ({m.list_name.replace('_', ' ')})"
-            if key not in seen:
-                seen.add(key)
-                distinct_words.append(key)
-        parts.append(
-            f"Alerte déclenchée par {len(keyword_matches)} occurrence(s) : {', '.join(distinct_words[:6])}."
-        )
 
-    if categories:
-        human_cats = [CATEGORY_LABELS_FR.get(c, c) for c in categories]
-        parts.append(f"Typologie détectée : {', '.join(human_cats)}.")
+    if verdict in ("FRAUD_ALERT", "SUSPECT_AI"):
+        if kept:
+            strong = [m for m in kept if m.tier == "STRONG"] or kept
+            parts.append("Indicateurs retenus : " + ", ".join(_quote(m) for m in strong[:4]) + ".")
+        elif signals:
+            parts.append(f"Formulation suspecte sans mot-clé exact : {signals[0].label.lower()}.")
+        if categories:
+            parts.append("Typologie : " + ", ".join(CATEGORY_LABELS_FR.get(c, c) for c in categories[:2]) + ".")
+    elif verdict == "TO_REVIEW":
+        what = kept or unsure or signals
+        if unsure and not kept:
+            parts.append("Signal faible à écouter : " + ", ".join(f"« {m.keyword} » ({round((m.confidence or 0) * 100)} % de confiance)" for m in unsure[:3]) + ".")
+        elif kept:
+            parts.append("Signal faible à écouter : " + ", ".join(_quote(m) for m in kept[:3]) + ".")
+        elif what:
+            parts.append(f"Signal faible : {signals[0].label.lower()}.")
+    elif not keyword_matches and not signals:
+        return "Aucun indicateur de fraude dans la conversation."
+    else:
+        parts.append("Aucun indicateur de fraude retenu.")
 
-    if signals and not keyword_matches:
-        parts.append(
-            f"Alerte IA contextuelle sans mot-clé exact : {signals[0].label} (« {signals[0].excerpt} »)."
-        )
-
-    if potential_fp_hint:
-        parts.append(
-            "Note IA : terme isolé observé dans un contexte technique/administratif apparent — à confirmer par un auditeur."
-        )
-
+    set_aside = []
+    if misheard:
+        set_aside.append(", ".join(f"« {m.keyword} »" for m in misheard[:3]) + " probablement mal transcrit")
+    if benign:
+        set_aside.append(", ".join(f"« {m.keyword} »" for m in benign[:3]) + " en contexte normal")
+    if set_aside:
+        parts.append("Écartés : " + " ; ".join(set_aside) + ".")
+    if llm and llm.get("explanation"):
+        label = {"FRAUD": "fraude", "LEGIT": "appel légitime", "TRANSCRIPTION_ERROR": "erreur de transcription"}[llm["classification"]]
+        parts.append(f"Avis IA locale ({label}) : {llm['explanation']}")
     return " ".join(parts)

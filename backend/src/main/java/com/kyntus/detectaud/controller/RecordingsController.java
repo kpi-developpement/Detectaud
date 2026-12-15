@@ -3,6 +3,8 @@ package com.kyntus.detectaud.controller;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.kyntus.detectaud.model.AudioRecording;
 import com.kyntus.detectaud.repository.AudioRecordingRepository;
+import com.kyntus.detectaud.service.AudioCacheService;
+import com.kyntus.detectaud.service.RecordingQueryService;
 import com.kyntus.detectaud.service.ScanOrchestratorService;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
@@ -27,65 +29,35 @@ public class RecordingsController {
     private final AudioRecordingRepository recordingRepo;
     private final ScanOrchestratorService scanOrchestrator;
     private final ObjectMapper objectMapper;
+    private final RecordingQueryService queries;
+    private final AudioCacheService audioCache;
 
     public RecordingsController(
             AudioRecordingRepository recordingRepo,
             ScanOrchestratorService scanOrchestrator,
-            ObjectMapper objectMapper
+            ObjectMapper objectMapper,
+            RecordingQueryService queries,
+            AudioCacheService audioCache
     ) {
+        this.queries = queries;
+        this.audioCache = audioCache;
         this.recordingRepo = recordingRepo;
         this.scanOrchestrator = scanOrchestrator;
         this.objectMapper = objectMapper;
     }
 
+    /** Paged light summaries; open one call with GET /recordings/{id} for the transcript and evidence. */
     @GetMapping("/recordings")
-    public List<AudioRecording> listRecordings(
+    public Map<String, Object> listRecordings(
             @RequestParam(required = false) String filter,
             @RequestParam(required = false) String dateFolder,
             @RequestParam(required = false) String search,
             @RequestParam(required = false, defaultValue = "false") boolean hideNoSpeech,
-            @RequestParam(required = false, defaultValue = "risk") String sort
+            @RequestParam(required = false, defaultValue = "risk") String sort,
+            @RequestParam(required = false, defaultValue = "0") int page,
+            @RequestParam(required = false, defaultValue = "50") int size
     ) {
-        Sort order = switch (sort.toLowerCase(Locale.ROOT)) {
-            case "recent" -> Sort.by(Sort.Order.desc("dateFolder"), Sort.Order.desc("fileName"));
-            case "oldest" -> Sort.by(Sort.Order.asc("dateFolder"), Sort.Order.asc("fileName"));
-            case "duration" -> Sort.by(Sort.Order.desc("durationSec"));
-            default -> Sort.by(Sort.Order.desc("fraudDetected"), Sort.Order.desc("riskScore"), Sort.Order.desc("analyzedAt"));
-        };
-        List<AudioRecording> all = recordingRepo.findAll(order);
-        String q = search != null ? search.trim().toLowerCase(Locale.ROOT) : "";
-        String f = filter != null && !filter.isBlank() ? filter.toUpperCase(Locale.ROOT) : "ALL";
-
-        return all.stream()
-                .filter(r -> {
-                    if (dateFolder != null && !dateFolder.isBlank() && !"ALL".equalsIgnoreCase(dateFolder)) {
-                        if (!dateFolder.equals(r.getDateFolder())) return false;
-                    }
-                    if (hideNoSpeech && "NO_SPEECH".equals(r.getVerdict()) && !"NO_SPEECH".equals(f)) return false;
-                    switch (f) {
-                        case "FRAUD" -> { if (!r.isFraudDetected()) return false; }
-                        case "KEYWORD_ALERT" -> { if (!"FRAUD_ALERT".equals(r.getVerdict())) return false; }
-                        case "SUSPECT_AI" -> { if (!"SUSPECT_AI".equals(r.getVerdict())) return false; }
-                        case "CLEAN" -> { if (!"CLEAN".equals(r.getVerdict())) return false; }
-                        case "NO_SPEECH" -> { if (!"NO_SPEECH".equals(r.getVerdict())) return false; }
-                        case "ERROR" -> { if (!"ERROR".equals(r.getVerdict())) return false; }
-                        case "PENDING_REVIEW" -> {
-                            if (!r.isFraudDetected() || !"PENDING".equals(r.getReviewStatus())) return false;
-                        }
-                        case "CONFIRMED_FRAUD" -> { if (!"CONFIRMED_FRAUD".equals(r.getReviewStatus())) return false; }
-                        case "FALSE_POSITIVE" -> { if (!"FALSE_POSITIVE".equals(r.getReviewStatus())) return false; }
-                        default -> { }
-                    }
-                    if (!q.isEmpty()) {
-                        String hay = ((r.getFileName() != null ? r.getFileName() : "") + " "
-                                + (r.getTranscript() != null ? r.getTranscript() : "") + " "
-                                + (r.getMatchedKeywordsSummary() != null ? r.getMatchedKeywordsSummary() : "") + " "
-                                + (r.getDateFolder() != null ? r.getDateFolder() : "")).toLowerCase(Locale.ROOT);
-                        return hay.contains(q);
-                    }
-                    return true;
-                })
-                .toList();
+        return queries.list(new RecordingQueryService.Query(filter, dateFolder, search, hideNoSpeech, sort, page, size));
     }
 
     /** Analysis state per NAS day folder, used by the calendar. */
@@ -126,14 +98,20 @@ public class RecordingsController {
                 .orElse(ResponseEntity.notFound().build());
     }
 
+    /**
+     * Audio with HTTP Range support (206 Partial Content: Spring serves byte ranges of a Resource),
+     * so seeking in a long call is instant. A purged cache file is fetched again from the NAS.
+     */
     @GetMapping("/recordings/{id}/audio")
     public ResponseEntity<Resource> streamAudio(@PathVariable Long id) {
         Optional<AudioRecording> opt = recordingRepo.findById(id);
-        if (opt.isEmpty() || opt.get().getLocalCachePath() == null) {
+        if (opt.isEmpty()) {
             return ResponseEntity.notFound().build();
         }
-        Path audioPath = Paths.get(opt.get().getLocalCachePath());
-        if (!Files.isRegularFile(audioPath)) {
+        Path audioPath;
+        try {
+            audioPath = audioCache.ensureLocal(opt.get());
+        } catch (Exception ex) {
             return ResponseEntity.notFound().build();
         }
         String lower = audioPath.getFileName().toString().toLowerCase(Locale.ROOT);
@@ -143,11 +121,11 @@ public class RecordingsController {
         else if (lower.endsWith(".m4a") || lower.endsWith(".aac")) mime = "audio/mp4";
         else if (lower.endsWith(".flac")) mime = "audio/flac";
 
-        Resource resource = new FileSystemResource(audioPath);
         return ResponseEntity.ok()
                 .contentType(MediaType.parseMediaType(mime))
                 .header(HttpHeaders.ACCEPT_RANGES, "bytes")
-                .body(resource);
+                .header(HttpHeaders.CACHE_CONTROL, "private, max-age=3600")
+                .body(new FileSystemResource(audioPath));
     }
 
     @PatchMapping("/recordings/{id}/review")
@@ -161,7 +139,7 @@ public class RecordingsController {
         }
         AudioRecording rec = opt.get();
         String status = payload.getOrDefault("reviewStatus", "PENDING").toUpperCase(Locale.ROOT);
-        if (!Set.of("PENDING", "CONFIRMED_FRAUD", "FALSE_POSITIVE").contains(status)) {
+        if (!Set.of("PENDING", "CONFIRMED_FRAUD", "FALSE_POSITIVE", "TRANSCRIPTION_ERROR").contains(status)) {
             return ResponseEntity.badRequest().body(Map.of("error", "Invalid reviewStatus"));
         }
         rec.setReviewStatus(status);
@@ -185,17 +163,19 @@ public class RecordingsController {
         }
     }
 
+    /** Starts the background re-scoring of every stored transcript; poll the status endpoint. */
     @PostMapping("/recordings/re-evaluate")
     public ResponseEntity<?> reEvaluateTranscripts() {
         try {
-            int count = scanOrchestrator.reEvaluateAllExistingTranscripts();
-            return ResponseEntity.ok(Map.of(
-                    "updatedCount", count,
-                    "message", count + " transcription(s) ré-évaluée(s) avec le dictionnaire actif."
-            ));
-        } catch (Exception ex) {
-            return ResponseEntity.internalServerError().body(Map.of("error", ex.getMessage()));
+            return ResponseEntity.accepted().body(scanOrchestrator.startReEvaluation());
+        } catch (IllegalStateException ex) {
+            return ResponseEntity.status(409).body(Map.of("error", ex.getMessage()));
         }
+    }
+
+    @GetMapping("/recordings/re-evaluate/status")
+    public Map<String, Object> reEvaluationStatus() {
+        return scanOrchestrator.reEvaluationStatus();
     }
 
     @GetMapping("/dataset/export.jsonl")
@@ -214,6 +194,7 @@ public class RecordingsController {
             line.put("text", r.getTranscript());
             line.put("label", "CONFIRMED_FRAUD".equals(r.getReviewStatus()) ? 1 : 0);
             line.put("review_status", r.getReviewStatus());
+            line.put("transcript_confidence", r.getTranscriptConfidence());
             sb.append(objectMapper.writeValueAsString(line)).append("\n");
         }
         byte[] bytes = sb.toString().getBytes(StandardCharsets.UTF_8);

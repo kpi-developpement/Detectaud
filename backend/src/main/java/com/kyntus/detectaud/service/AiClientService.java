@@ -14,7 +14,10 @@ import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.client.RestTemplate;
 
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
+
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.*;
 
 @Service
@@ -29,13 +32,36 @@ public class AiClientService {
     @Value("${detectaud.ai-service-url:http://localhost:8000}")
     private String aiServiceUrl;
 
-    public AiClientService(KeywordRuleRepository keywordRepo, ObjectMapper objectMapper) {
+    /** Separate client for quick calls (status) so they never wait behind a long transcription. */
+    private final RestTemplate quickTemplate;
+
+    private volatile List<Map<String, Object>> cachedKeywords;
+    private volatile long cachedKeywordsAt;
+
+    public AiClientService(
+            KeywordRuleRepository keywordRepo,
+            ObjectMapper objectMapper,
+            @Value("${detectaud.ai.connect-timeout-sec:5}") int connectTimeoutSec,
+            @Value("${detectaud.ai.read-timeout-sec:900}") int readTimeoutSec
+    ) {
         this.keywordRepo = keywordRepo;
         this.objectMapper = objectMapper;
-        this.restTemplate = new RestTemplate();
+        // A corrupted or endless audio must never block a scan worker forever
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(Duration.ofSeconds(connectTimeoutSec));
+        factory.setReadTimeout(Duration.ofSeconds(readTimeoutSec));
+        this.restTemplate = new RestTemplate(factory);
+        SimpleClientHttpRequestFactory quick = new SimpleClientHttpRequestFactory();
+        quick.setConnectTimeout(Duration.ofSeconds(3));
+        quick.setReadTimeout(Duration.ofSeconds(10));
+        this.quickTemplate = new RestTemplate(quick);
     }
 
-    public JsonNode analyzeAudioFile(Path audioFilePath) throws Exception {
+    /** Active keywords, re-read from the database at most every 30 s (not once per audio). */
+    private List<Map<String, Object>> keywordPayload() {
+        long now = System.currentTimeMillis();
+        List<Map<String, Object>> cached = cachedKeywords;
+        if (cached != null && now - cachedKeywordsAt < 30_000) return cached;
         List<KeywordRule> activeRules = keywordRepo.findByActiveTrueOrderByListNameAscTermAsc();
         List<Map<String, Object>> kwPayload = new ArrayList<>(activeRules.size());
         for (KeywordRule rule : activeRules) {
@@ -45,7 +71,18 @@ public class AiClientService {
             item.put("active", true);
             kwPayload.add(item);
         }
-        String keywordsJson = objectMapper.writeValueAsString(kwPayload);
+        cachedKeywords = List.copyOf(kwPayload);
+        cachedKeywordsAt = now;
+        return cachedKeywords;
+    }
+
+    /** Call after editing keywords so the next analysis uses them immediately. */
+    public void invalidateKeywords() {
+        cachedKeywords = null;
+    }
+
+    public JsonNode analyzeAudioFile(Path audioFilePath) throws Exception {
+        String keywordsJson = objectMapper.writeValueAsString(keywordPayload());
 
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.MULTIPART_FORM_DATA);
@@ -80,15 +117,7 @@ public class AiClientService {
     }
 
     public JsonNode reAnalyzeTranscript(String transcript, String segmentsJson) throws Exception {
-        List<KeywordRule> activeRules = keywordRepo.findByActiveTrueOrderByListNameAscTermAsc();
-        List<Map<String, Object>> kwPayload = new ArrayList<>(activeRules.size());
-        for (KeywordRule rule : activeRules) {
-            Map<String, Object> item = new LinkedHashMap<>();
-            item.put("term", rule.getTerm());
-            item.put("list_name", rule.getListName());
-            item.put("active", true);
-            kwPayload.add(item);
-        }
+        List<Map<String, Object>> kwPayload = keywordPayload();
 
         Map<String, Object> req = new LinkedHashMap<>();
         req.put("transcript", transcript != null ? transcript : "");
@@ -114,7 +143,7 @@ public class AiClientService {
         out.put("aiServiceUrl", aiServiceUrl);
         try {
             String endpoint = aiServiceUrl.replaceAll("/+$", "") + "/models/status";
-            ResponseEntity<Map> resp = restTemplate.getForEntity(endpoint, Map.class);
+            ResponseEntity<Map> resp = quickTemplate.getForEntity(endpoint, Map.class);
             out.put("reachable", true);
             out.put("details", resp.getBody());
         } catch (Exception ex) {

@@ -1,5 +1,6 @@
 import logging
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -7,12 +8,72 @@ import threading
 import types
 from typing import Any, List, Tuple
 
+from .audio_prep import prepare_telephone_audio, rms
 from .config import settings
-from .schemas import TranscriptSegment
+from .schemas import TranscriptSegment, TranscriptWord
 
 logger = logging.getLogger("detectaud.transcriber")
 
 TARGET_SAMPLE_RATE = 16000
+
+
+class TranscriptionResult:
+    __slots__ = ("transcript", "duration_sec", "language", "segments", "speech_sec", "confidence")
+
+    def __init__(self, transcript, duration_sec, language, segments, speech_sec=None, confidence=None):
+        self.transcript = transcript
+        self.duration_sec = duration_sec
+        self.language = language
+        self.segments = segments
+        self.speech_sec = speech_sec
+        self.confidence = confidence
+
+
+# Phrases Whisper invents on noise / silence (learnt from subtitled videos)
+HALLUCINATION_RE = re.compile(
+    r"(sous[- ]titr|amara\.org|merci d'avoir regard|abonnez[- ]vous|n'oubliez pas de vous abonner|"
+    r"radio[- ]canada|www\.|\.com\b|cliquez sur la cloche|à la prochaine vidéo|"
+    r"^\W*(merci|musique|applaudissements|rires)\W*$)",
+    re.IGNORECASE,
+)
+_REPEAT_RE = re.compile(r"\b(\w+)(?:[\s,]+\1\b){3,}", re.IGNORECASE)
+
+
+def clean_segments(raw_segments) -> List[TranscriptSegment]:
+    """Drop hallucinated / noise segments and collapse word loops."""
+    out: List[TranscriptSegment] = []
+    for seg in raw_segments:
+        text = (seg.text or "").strip()
+        if not text:
+            continue
+        no_speech = float(getattr(seg, "no_speech_prob", 0.0) or 0.0)
+        logprob = float(getattr(seg, "avg_logprob", 0.0) or 0.0)
+        compression = float(getattr(seg, "compression_ratio", 1.0) or 1.0)
+        if HALLUCINATION_RE.search(text):
+            continue
+        if no_speech > 0.6 and logprob < -0.9:
+            continue
+        if compression > 2.6:
+            continue
+        words = None
+        if getattr(seg, "words", None):
+            words = [
+                TranscriptWord(w=w.word.strip(), s=round(float(w.start), 2), e=round(float(w.end), 2), p=round(float(w.probability), 3))
+                for w in seg.words
+                if (w.word or "").strip()
+            ]
+            if words and len(words) <= 3 and max(w.p for w in words) < 0.3:
+                continue  # a couple of very unsure words on noise
+        text = _REPEAT_RE.sub(lambda m: m.group(1) + " " + m.group(1), text)
+        out.append(
+            TranscriptSegment(
+                start_sec=round(float(seg.start), 2),
+                end_sec=round(float(seg.end), 2),
+                text=text,
+                words=words or None,
+            )
+        )
+    return out
 
 
 _AV_ERROR: str | None = None
@@ -46,7 +107,7 @@ def _ffmpeg_exe() -> str | None:
         return shutil.which("ffmpeg")
 
 
-def _decode_with_ffmpeg(file_path: str, sampling_rate: int):
+def _decode_with_ffmpeg(source, sampling_rate: int):
     import numpy as np
 
     exe = _ffmpeg_exe()
@@ -55,9 +116,11 @@ def _decode_with_ffmpeg(file_path: str, sampling_rate: int):
             "PyAV inutilisable (" + str(_AV_ERROR) + ") et aucun ffmpeg trouvé : "
             "installez-le avec `pip install imageio-ffmpeg`"
         )
+    from_bytes = isinstance(source, (bytes, bytearray, memoryview))
     proc = subprocess.run(
-        [exe, "-nostdin", "-hide_banner", "-loglevel", "error", "-i", file_path,
+        [exe, "-hide_banner", "-loglevel", "error", "-i", "pipe:0" if from_bytes else source,
          "-f", "s16le", "-ac", "1", "-ar", str(sampling_rate), "-"],
+        input=bytes(source) if from_bytes else b"",
         capture_output=True,
         timeout=600,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
@@ -67,9 +130,10 @@ def _decode_with_ffmpeg(file_path: str, sampling_rate: int):
     return np.frombuffer(proc.stdout, dtype=np.int16).astype(np.float32) / 32768.0
 
 
-def decode_audio_to_float32(file_path: str, sampling_rate: int = TARGET_SAMPLE_RATE):
+def decode_audio_to_float32(file_path, sampling_rate: int = TARGET_SAMPLE_RATE):
     """
-    Decode any audio file (wav/mp3/m4a/ogg/...) into a mono float32 numpy array at 16 kHz.
+    Decode any audio (file path or in-memory bytes: wav/mp3/m4a/ogg/...) into a mono float32
+    numpy array at 16 kHz.
 
     We decode ourselves instead of relying on faster_whisper.decode_audio, because recent
     faster-whisper releases call `av.open(..., metadata_errors=...)`, an argument removed in
@@ -85,8 +149,11 @@ def decode_audio_to_float32(file_path: str, sampling_rate: int = TARGET_SAMPLE_R
     resampler = av.audio.resampler.AudioResampler(
         format="s16", layout="mono", rate=sampling_rate
     )
+    import io
+
     chunks = []
-    with av.open(file_path, mode="r") as container:
+    src = io.BytesIO(bytes(file_path)) if isinstance(file_path, (bytes, bytearray, memoryview)) else file_path
+    with av.open(src, mode="r") as container:
         if not container.streams.audio:
             return np.zeros(0, dtype=np.float32)
         stream = container.streams.audio[0]
@@ -200,67 +267,86 @@ class LocalWhisperTranscriber:
             self.last_error = None
             return self._model
 
-    def transcribe_file(self, file_path: str) -> Tuple[str, float, str, List[TranscriptSegment]]:
-        model = self._ensure_loaded()
+    def transcribe_file(self, source) -> "TranscriptionResult":
+        """Transcribe a file path or raw bytes. Cheap checks run first so silent / ringing-only
+        calls never reach Whisper."""
+        import numpy as np
+
         try:
-            audio = decode_audio_to_float32(file_path)
+            audio = decode_audio_to_float32(source)
         except Exception as exc:
             raise RuntimeError(f"décodage audio impossible ({type(exc).__name__}: {exc})") from exc
         duration = round(len(audio) / TARGET_SAMPLE_RATE, 2)
-        if len(audio) == 0:
-            return "", 0.0, settings.DEFAULT_LANGUAGE, []
-        # Fast path: too short or almost silent -> no Whisper pass at all (ringing-only files are common)
-        if duration < settings.MIN_AUDIO_SEC:
-            return "", duration, settings.DEFAULT_LANGUAGE, []
-        import numpy as np
+        lang = settings.DEFAULT_LANGUAGE
+        if len(audio) == 0 or duration < settings.MIN_AUDIO_SEC or rms(audio) < settings.SILENCE_RMS:
+            return TranscriptionResult("", duration, lang, [], speech_sec=0.0)
+        max_len = int(settings.MAX_AUDIO_SEC * TARGET_SAMPLE_RATE)
+        if len(audio) > max_len:
+            logger.warning("Audio de %.0f s tronqué à %.0f s", duration, settings.MAX_AUDIO_SEC)
+            audio = audio[:max_len]
 
-        if float(np.sqrt(np.mean(np.square(audio)))) < settings.SILENCE_RMS:
-            return "", duration, settings.DEFAULT_LANGUAGE, []
+        if settings.AUDIO_PREPROCESS:
+            audio = prepare_telephone_audio(audio)
+
+        # Voice activity detection once: decides NO_SPEECH early and feeds Whisper only the voiced parts
+        from faster_whisper.vad import VadOptions, collect_chunks, get_speech_timestamps
+
+        vad_opts = VadOptions(threshold=settings.VAD_THRESHOLD, min_silence_duration_ms=500, speech_pad_ms=300)
+        speech_chunks = get_speech_timestamps(audio, vad_opts)
+        speech_sec = round(sum(c["end"] - c["start"] for c in speech_chunks) / TARGET_SAMPLE_RATE, 2)
+        if speech_sec < settings.MIN_SPEECH_SEC:
+            return TranscriptionResult("", duration, lang, [], speech_sec=speech_sec)
+        voiced = np.concatenate(collect_chunks(audio, speech_chunks)[0], axis=0)
+        model = self._ensure_loaded()
 
         common = dict(
             language=settings.DEFAULT_LANGUAGE,
             beam_size=settings.WHISPER_BEAM_SIZE,
-            vad_filter=True,
-            vad_parameters={"min_silence_duration_ms": 350},
+            vad_filter=False,
             condition_on_previous_text=False,
+            word_timestamps=settings.WHISPER_WORD_TIMESTAMPS,
+            # Anti-hallucination: retry/skip windows that look like noise or loops
+            temperature=(0.0, 0.2, 0.4),
+            compression_ratio_threshold=2.4,
+            log_prob_threshold=-1.0,
+            no_speech_threshold=0.6,
+            repetition_penalty=1.05,
+            no_repeat_ngram_size=3,
         )
         if settings.WHISPER_HOTWORDS.strip():
-            # Biases Whisper towards company/product names it would otherwise misspell (Kyntus -> "Quintos")
+            # Applied on every 30 s window (Kyntus -> not "Quintos", Freebox -> not "Facebook")
             common["hotwords"] = settings.WHISPER_HOTWORDS.strip()
+        if settings.WHISPER_INITIAL_PROMPT.strip():
+            common["initial_prompt"] = settings.WHISPER_INITIAL_PROMPT.strip()
+        from faster_whisper.transcribe import restore_speech_timestamps
+
+        def run_plain():
+            gen, inf = model.transcribe(voiced, **common)
+            # Back to the original timeline (we transcribed the voiced parts only)
+            return list(restore_speech_timestamps(list(gen), speech_chunks, TARGET_SAMPLE_RATE)), inf
+
         try:
             if self._batched is not None:
-                segments_gen, info = self._batched.transcribe(audio, batch_size=settings.WHISPER_BATCH_SIZE, **common)
+                # The batched (GPU) pipeline does its own VAD chunking on the full audio
+                batched_args = dict(common, vad_filter=True, vad_parameters=vad_opts)
+                gen, info = self._batched.transcribe(audio, batch_size=settings.WHISPER_BATCH_SIZE, **batched_args)
+                raw_segments = list(gen)
             else:
-                segments_gen, info = model.transcribe(audio, **common)
-            raw_segments = list(segments_gen)  # the generator does the actual decoding work
+                raw_segments, info = run_plain()
         except Exception as exc:
             self.last_error = f"{type(exc).__name__}: {exc}"
             logger.exception("Whisper transcription error")
             if self._batched is None:
                 raise
             logger.warning("Batched inference failed, retrying without batching")
-            segments_gen, info = model.transcribe(audio, **common)
-            raw_segments = list(segments_gen)
+            raw_segments, info = run_plain()
 
-        segments_out: List[TranscriptSegment] = []
-        full_parts: List[str] = []
-
-        for seg in raw_segments:
-            cleaned = (seg.text or "").strip()
-            if not cleaned:
-                continue
-            segments_out.append(
-                TranscriptSegment(
-                    start_sec=round(float(seg.start), 2),
-                    end_sec=round(float(seg.end), 2),
-                    text=cleaned,
-                )
-            )
-            full_parts.append(cleaned)
-
-        transcript = " ".join(full_parts).strip()
+        segments_out = clean_segments(raw_segments)
+        transcript = " ".join(s.text for s in segments_out).strip()
+        probs = [w.p for s in segments_out for w in (s.words or [])]
+        confidence = round(float(np.mean(probs)), 3) if probs else None
         detected_lang = getattr(info, "language", settings.DEFAULT_LANGUAGE) or "fr"
-        return transcript, duration, detected_lang, segments_out
+        return TranscriptionResult(transcript, duration, detected_lang, segments_out, speech_sec, confidence)
 
     def status(self) -> dict:
         return {
@@ -270,6 +356,8 @@ class LocalWhisperTranscriber:
             "compute_type": settings.WHISPER_COMPUTE_TYPE,
             "num_workers": settings.WHISPER_NUM_WORKERS,
             "beam_size": settings.WHISPER_BEAM_SIZE,
+            "word_timestamps": settings.WHISPER_WORD_TIMESTAMPS,
+            "preprocess": settings.AUDIO_PREPROCESS,
             "batched": self._batched is not None,
             "mode": "100% Local On-Premise (faster-whisper)",
             "last_error": self.last_error,

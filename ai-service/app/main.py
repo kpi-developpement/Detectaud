@@ -1,7 +1,7 @@
+import asyncio
 import json
 import logging
-import os
-import tempfile
+import time
 from typing import List, Optional
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
@@ -63,39 +63,51 @@ def models_status() -> dict:
     }
 
 
-@app.post("/analyze-text", response_model=FraudAnalysisResponse)
-def analyze_text(req: AnalyzeTextRequest) -> FraudAnalysisResponse:
-    kw_matches = scan_keywords_in_segments(
-        transcript=req.transcript,
-        segments=req.segments,
-        keywords=req.keywords,
-    )
-    sem = analyze_fraud_semantics(
-        transcript=req.transcript,
-        keyword_matches=kw_matches,
-        segments=req.segments,
-    )
-    l1_count = sum(1 for m in kw_matches if m.list_name == "LISTE_1")
-    l2_count = sum(1 for m in kw_matches if m.list_name == "LISTE_2")
-
+def _build_response(transcript, language, duration_sec, segments, keywords, speech_sec=None, confidence=None) -> FraudAnalysisResponse:
+    kw_matches = scan_keywords_in_segments(transcript=transcript, segments=segments, keywords=keywords)
+    sem = analyze_fraud_semantics(transcript=transcript, keyword_matches=kw_matches, segments=segments)
+    counted = [m for m in kw_matches if m.assessment in ("SUSPECT", "LOW_CONFIDENCE")]
     return FraudAnalysisResponse(
-        transcript=req.transcript,
-        language="fr",
-        duration_sec=req.segments[-1].end_sec if req.segments else 0.0,
-        segments=req.segments or [],
+        transcript=transcript,
+        language=language,
+        duration_sec=duration_sec,
+        segments=segments or [],
         fraud_detected=sem["fraud_detected"],
         verdict=sem["verdict"],
         risk_score=sem["risk_score"],
         keyword_matches=kw_matches,
-        matched_liste_1_count=l1_count,
-        matched_liste_2_count=l2_count,
+        matched_liste_1_count=len({m.keyword for m in counted if m.list_name == "LISTE_1"}),
+        matched_liste_2_count=len({m.keyword for m in counted if m.list_name == "LISTE_2"}),
         semantic_score=sem["semantic_score"],
         semantic_categories=sem["semantic_categories"],
         semantic_signals=sem["semantic_signals"],
         ai_explanation=sem["ai_explanation"],
         potential_false_positive_hint=sem["potential_false_positive_hint"],
         engine_used=sem["engine_used"],
+        transcript_confidence=confidence,
+        speech_sec=speech_sec,
+        llm_review=sem["llm_review"],
     )
+
+
+@app.post("/analyze-text", response_model=FraudAnalysisResponse)
+def analyze_text(req: AnalyzeTextRequest) -> FraudAnalysisResponse:
+    segs = req.segments or []
+    probs = [w.p for sg in segs for w in (sg.words or [])]
+    confidence = round(sum(probs) / len(probs), 3) if probs else None
+    return _build_response(
+        req.transcript,
+        "fr",
+        segs[-1].end_sec if segs else 0.0,
+        segs,
+        req.keywords,
+        confidence=confidence,
+    )
+
+
+# Never accept more transcriptions than Whisper workers: extra requests wait here instead of
+# piling up threads and memory (the backend's own timeout protects it from waiting forever).
+_whisper_slots = asyncio.Semaphore(settings.WHISPER_NUM_WORKERS)
 
 
 @app.post("/analyze-audio", response_model=FraudAnalysisResponse)
@@ -106,89 +118,47 @@ async def analyze_audio(
     parsed_keywords: Optional[List[KeywordInput]] = None
     if keywords_json:
         try:
-            raw_list = json.loads(keywords_json)
-            parsed_keywords = [KeywordInput(**item) for item in raw_list]
+            parsed_keywords = [KeywordInput(**item) for item in json.loads(keywords_json)]
         except Exception as exc:
             raise HTTPException(status_code=400, detail=f"Invalid keywords_json payload: {exc}")
 
-    suffix = os.path.splitext(file.filename or "audio.wav")[1] or ".wav"
-    tmp_path = None
-    try:
-        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-            content = await file.read()
-            if not content:
-                raise HTTPException(status_code=400, detail="Uploaded audio file is empty.")
-            tmp.write(content)
-            tmp_path = tmp.name
-
-        logger.info("Transcribing audio '%s' (%d bytes)", file.filename, len(content))
-        # Run the CPU/GPU-bound transcription off the event loop so several audios are
-        # transcribed in parallel (one per Whisper worker) instead of one at a time.
+    content = await file.read()  # decoded in memory: no temp file round-trip
+    if not content:
+        raise HTTPException(status_code=400, detail="Uploaded audio file is empty.")
+    logger.info("Transcribing audio '%s' (%d bytes)", file.filename, len(content))
+    started = time.perf_counter()
+    async with _whisper_slots:
         try:
-            transcript, duration_sec, lang, segments = await run_in_threadpool(transcriber.transcribe_file, tmp_path)
+            result = await run_in_threadpool(transcriber.transcribe_file, content)
         except Exception as exc:
             logger.exception("Transcription failed for '%s'", file.filename)
-            # Return the real cause so the backend can store and display it
-            raise HTTPException(
-                status_code=500,
-                detail=f"Transcription impossible ({type(exc).__name__}): {exc}",
-            ) from exc
+            raise HTTPException(status_code=500, detail=f"Transcription impossible ({type(exc).__name__}): {exc}") from exc
+    took = time.perf_counter() - started
 
-        if not transcript.strip():
-            # Ringing, empty voicemail or silence: nothing was said, so nothing to audit
-            return FraudAnalysisResponse(
-                transcript="",
-                language=lang,
-                duration_sec=duration_sec,
-                segments=[],
-                fraud_detected=False,
-                verdict="NO_SPEECH",
-                risk_score=0,
-                keyword_matches=[],
-                matched_liste_1_count=0,
-                matched_liste_2_count=0,
-                semantic_score=0,
-                semantic_categories=[],
-                semantic_signals=[],
-                ai_explanation="Aucune parole détectée : sonnerie, messagerie vide ou silence.",
-                potential_false_positive_hint=False,
-                engine_used="local-hybrid-fr-v1",
-            )
-
-        kw_matches = scan_keywords_in_segments(
-            transcript=transcript,
-            segments=segments,
-            keywords=parsed_keywords,
-        )
-        sem = analyze_fraud_semantics(
-            transcript=transcript,
-            keyword_matches=kw_matches,
-            segments=segments,
-        )
-        l1_count = sum(1 for m in kw_matches if m.list_name == "LISTE_1")
-        l2_count = sum(1 for m in kw_matches if m.list_name == "LISTE_2")
-
+    if not result.transcript.strip():
+        logger.info("'%s' : aucune parole (%.1f s de voix) en %.1f s", file.filename, result.speech_sec or 0, took)
         return FraudAnalysisResponse(
-            transcript=transcript,
-            language=lang,
-            duration_sec=duration_sec,
-            segments=segments,
-            fraud_detected=sem["fraud_detected"],
-            verdict=sem["verdict"],
-            risk_score=sem["risk_score"],
-            keyword_matches=kw_matches,
-            matched_liste_1_count=l1_count,
-            matched_liste_2_count=l2_count,
-            semantic_score=sem["semantic_score"],
-            semantic_categories=sem["semantic_categories"],
-            semantic_signals=sem["semantic_signals"],
-            ai_explanation=sem["ai_explanation"],
-            potential_false_positive_hint=sem["potential_false_positive_hint"],
-            engine_used=sem["engine_used"],
+            transcript="",
+            language=result.language,
+            duration_sec=result.duration_sec,
+            segments=[],
+            fraud_detected=False,
+            verdict="NO_SPEECH",
+            risk_score=0,
+            ai_explanation="Aucune parole exploitable : sonnerie, tonalité, messagerie vide ou silence.",
+            speech_sec=result.speech_sec,
         )
-    finally:
-        if tmp_path and os.path.exists(tmp_path):
-            try:
-                os.remove(tmp_path)
-            except OSError:
-                pass
+
+    resp = await run_in_threadpool(
+        _build_response,
+        result.transcript,
+        result.language,
+        result.duration_sec,
+        result.segments,
+        parsed_keywords,
+        result.speech_sec,
+        result.confidence,
+    )
+    logger.info("'%s' : %s %d/100 (%.0f s audio, %.1f s voix) en %.1f s",
+                file.filename, resp.verdict, resp.risk_score, result.duration_sec, result.speech_sec or 0, took)
+    return resp
