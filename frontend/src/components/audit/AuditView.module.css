@@ -1,19 +1,47 @@
+/*
+ * The audit screen fits the viewport under the header: counters and filters on top,
+ * then the master–detail workspace takes the rest. List and inspector scroll
+ * independently, so the qualification bar is always on screen.
+ * (64px = vertical padding of <main>.)
+ */
 .view {
   display: flex;
   flex-direction: column;
   gap: var(--s-4);
+  height: calc(100dvh - var(--topbar-h, 140px) - 64px);
+  min-height: 540px;
 }
 
 .split {
+  flex: 1;
+  min-height: 380px;
   display: grid;
-  grid-template-columns: minmax(340px, 0.85fr) minmax(0, 1.4fr);
+  grid-template-columns: minmax(340px, 400px) minmax(0, 1fr);
   gap: var(--s-4);
-  align-items: start;
+}
+
+.split > * {
+  min-height: 0;
+}
+
+@media (min-width: 1600px) {
+  .split {
+    grid-template-columns: minmax(380px, 460px) minmax(0, 1fr);
+  }
 }
 
 @media (max-width: 1100px) {
+  .view {
+    height: auto;
+    min-height: 0;
+  }
+
   .split {
     grid-template-columns: 1fr;
+  }
+
+  .split > *:first-child {
+    max-height: 60vh;
   }
 }
 

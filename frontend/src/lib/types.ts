@@ -1,8 +1,21 @@
+export interface TranscriptWord {
+  /** word */
+  w: string;
+  /** start / end (seconds) */
+  s: number;
+  e: number;
+  /** transcription probability 0..1 */
+  p: number;
+}
+
 export interface TranscriptSegment {
   start_sec: number;
   end_sec: number;
   text: string;
+  words?: TranscriptWord[];
 }
+
+export type MatchAssessment = "SUSPECT" | "LOW_CONFIDENCE" | "BENIGN_CONTEXT" | "LIKELY_MISHEARD";
 
 export interface KeywordMatch {
   keyword: string;
@@ -12,6 +25,14 @@ export interface KeywordMatch {
   timestamp_sec: number;
   end_timestamp_sec: number;
   context_snippet: string;
+  /** Engine v2 (absent on older analyses) */
+  confidence?: number | null;
+  tier?: "STRONG" | "MEDIUM" | "AMBIGUOUS" | string;
+  assessment?: MatchAssessment | string;
+  reason?: string | null;
+  weight?: number;
+  occurrences?: number;
+  moment_id?: number | null;
 }
 
 export interface SemanticSignal {
@@ -34,7 +55,7 @@ export interface AudioRecording {
   durationSec: number | null;
   transcript: string | null;
   segmentsJson: string | null;
-  verdict: "FRAUD_ALERT" | "SUSPECT_AI" | "CLEAN" | "NO_SPEECH" | "ERROR" | string;
+  verdict: Verdict;
   fraudDetected: boolean;
   riskScore: number;
   semanticScore: number;
@@ -47,10 +68,59 @@ export interface AudioRecording {
   aiExplanation: string | null;
   potentialFalsePositiveHint: boolean;
   engineUsed: string | null;
-  reviewStatus: "PENDING" | "CONFIRMED_FRAUD" | "FALSE_POSITIVE" | string;
+  reviewStatus: ReviewStatus;
   reviewerNote: string | null;
   reviewedAt: string | null;
   analyzedAt: string;
+  callerNumber?: string | null;
+  calleeNumber?: string | null;
+  callStartedAt?: string | null;
+  transcriptConfidence?: number | null;
+  speechSec?: number | null;
+  alertSummary?: string | null;
+  llmReview?: string | null;
+}
+
+export type Verdict = "FRAUD_ALERT" | "SUSPECT_AI" | "TO_REVIEW" | "CLEAN" | "NO_SPEECH" | "ERROR" | string;
+export type ReviewStatus = "PENDING" | "CONFIRMED_FRAUD" | "FALSE_POSITIVE" | "TRANSCRIPTION_ERROR" | string;
+
+/** Light row returned by the paged list (no transcript / JSON evidence). */
+export interface RecordingSummary {
+  id: number;
+  fileName: string;
+  dateFolder: string;
+  durationSec: number | null;
+  verdict: Verdict;
+  fraudDetected: boolean;
+  riskScore: number;
+  matchedKeywordsSummary: string | null;
+  alertSummary: string | null;
+  reviewStatus: ReviewStatus;
+  analyzedAt: string;
+  callerNumber: string | null;
+  calleeNumber: string | null;
+  callStartedAt: string | null;
+  transcriptConfidence: number | null;
+  llmReview: string | null;
+  potentialFalsePositiveHint: boolean;
+  sourceType: string;
+  excerpt: string | null;
+}
+
+export interface RecordingPage {
+  items: RecordingSummary[];
+  total: number;
+  page: number;
+  size: number;
+}
+
+export interface ReEvaluationStatus {
+  running?: boolean;
+  total?: number;
+  done?: number;
+  failed?: number;
+  startedAt?: string;
+  finishedAt?: string;
 }
 
 export interface ScanJob {
@@ -74,6 +144,8 @@ export interface OverviewStats {
   keywordAlerts: number;
   suspectAiAlerts: number;
   cleanRecordings: number;
+  toReviewAlerts?: number;
+  transcriptionErrors?: number;
   errorRecordings: number;
   noSpeechRecordings: number;
   pendingReview: number;

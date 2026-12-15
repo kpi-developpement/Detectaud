@@ -1,6 +1,6 @@
 "use client";
 
-import type { AudioRecording, OverviewStats, RecordingSort } from "@/lib/types";
+import type { AudioRecording, OverviewStats, RecordingSort, RecordingSummary } from "@/lib/types";
 import Button from "../ui/Button";
 import FilterBar from "./FilterBar";
 import ForensicInspector from "./ForensicInspector";
@@ -10,7 +10,12 @@ import styles from "./AuditView.module.css";
 
 interface Props {
   overview: OverviewStats | null;
-  recordings: AudioRecording[];
+  recordings: RecordingSummary[];
+  total: number;
+  onLoadMore: () => void;
+  loadingMore: boolean;
+  /** Full record of the selected call (null while loading). */
+  detail: AudioRecording | null;
   selectedId: number | null;
   onSelect: (id: number) => void;
   verdict: string;
@@ -31,15 +36,17 @@ interface Props {
 }
 
 export default function AuditView(p: Props) {
-  const selected = p.recordings.find((r) => r.id === p.selectedId) ?? null;
+  const errors = p.overview?.errorRecordings ?? 0;
   return (
     <div className={styles.view}>
       <MetricStrip overview={p.overview} activeFilter={p.verdict} onFilter={p.onVerdict} />
-      {(p.overview?.errorRecordings ?? 0) > 0 && (
+      {errors > 0 && (
         <div className={styles.retry} role="status" data-reveal>
           <p>
-            <strong>{p.overview!.errorRecordings.toLocaleString("fr-FR")} appel{p.overview!.errorRecordings > 1 ? "s" : ""} en erreur</strong> : l&apos;analyse
-            n&apos;a pas abouti (service IA arrêté, modèle manquant…). Une fois la cause corrigée, relancez-les.
+            <strong>
+              {errors.toLocaleString("fr-FR")} appel{errors > 1 ? "s" : ""} en erreur
+            </strong>{" "}
+            : l&apos;analyse n&apos;a pas abouti (service IA arrêté, audio illisible…). Une fois la cause corrigée, relancez-les.
           </p>
           <div className={styles.retryActions}>
             <Button size="sm" variant="ghost" onClick={() => p.onVerdict("ERROR")}>
@@ -65,8 +72,21 @@ export default function AuditView(p: Props) {
         onHideNoSpeech={p.onHideNoSpeech}
       />
       <div className={styles.split}>
-        <RecordingList recordings={p.recordings} selectedId={p.selectedId} onSelect={p.onSelect} onScan={p.onScan} />
-        <ForensicInspector recording={selected} onUpdated={p.onUpdated} onNotify={p.onNotify} />
+        <RecordingList
+          recordings={p.recordings}
+          total={p.total}
+          onLoadMore={p.onLoadMore}
+          loadingMore={p.loadingMore}
+          selectedId={p.selectedId}
+          onSelect={p.onSelect}
+          onScan={p.onScan}
+        />
+        <ForensicInspector
+          recording={p.detail}
+          loading={p.selectedId != null && p.detail == null}
+          onUpdated={p.onUpdated}
+          onNotify={p.onNotify}
+        />
       </div>
     </div>
   );

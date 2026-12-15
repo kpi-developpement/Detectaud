@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import NavTabs, { type TabDef, type TabId } from "./NavTabs";
 import styles from "./Topbar.module.css";
 
@@ -16,8 +16,21 @@ interface Props {
 }
 
 export default function Topbar({ uncPath, scheduleLabel, tabs, activeTab, onTabChange, actions, children }: Props) {
+  const ref = useRef<HTMLElement>(null);
+
+  // Exposes the sticky header height so workspaces can size to the remaining viewport
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const apply = () => document.documentElement.style.setProperty("--topbar-h", `${Math.round(el.getBoundingClientRect().height)}px`);
+    apply();
+    const ro = new ResizeObserver(apply);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
   return (
-    <header className={styles.topbar} data-reveal>
+    <header ref={ref} className={styles.topbar} data-reveal>
       <div className={styles.row}>
         <div className={styles.brand}>
           <span className={styles.mark} aria-hidden="true">

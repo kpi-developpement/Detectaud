@@ -6,6 +6,9 @@ import {
   KeywordRule,
   NasSettings,
   OverviewStats,
+  ReEvaluationStatus,
+  RecordingPage,
+  ReviewStatus,
   ScanJob,
 } from "./types";
 
@@ -34,7 +37,9 @@ export async function fetchRecordings(params: {
   search?: string;
   hideNoSpeech?: boolean;
   sort?: RecordingSort;
-}): Promise<AudioRecording[]> {
+  page?: number;
+  size?: number;
+}, signal?: AbortSignal): Promise<RecordingPage> {
   const qs = new URLSearchParams();
   if (params.filter && params.filter !== "ALL") qs.set("filter", params.filter);
   if (params.dateFolder && params.dateFolder !== "ALL")
@@ -42,9 +47,26 @@ export async function fetchRecordings(params: {
   if (params.search?.trim()) qs.set("search", params.search.trim());
   if (params.hideNoSpeech) qs.set("hideNoSpeech", "true");
   if (params.sort && params.sort !== "risk") qs.set("sort", params.sort);
-  const url = `/api/recordings${qs.toString() ? `?${qs.toString()}` : ""}`;
-  const res = await fetch(url, { cache: "no-store" });
-  return handleJson<AudioRecording[]>(res);
+  qs.set("page", String(params.page ?? 0));
+  qs.set("size", String(params.size ?? 50));
+  const res = await fetch(`/api/recordings?${qs.toString()}`, { cache: "no-store", signal });
+  return handleJson<RecordingPage>(res);
+}
+
+/** Full recording (transcript, segments, evidence) — loaded only when a call is opened. */
+export async function fetchRecording(id: number, signal?: AbortSignal): Promise<AudioRecording> {
+  const res = await fetch(`/api/recordings/${id}`, { cache: "no-store", signal });
+  return handleJson<AudioRecording>(res);
+}
+
+export async function cancelScan(): Promise<void> {
+  const res = await fetch("/api/scans/cancel", { method: "POST" });
+  await handleJson(res);
+}
+
+export async function purgeAudioCache(): Promise<Record<string, unknown>> {
+  const res = await fetch("/api/cache/purge", { method: "POST" });
+  return handleJson(res);
 }
 
 export async function fetchFolderStats(): Promise<FolderStat[]> {
@@ -100,7 +122,7 @@ export async function uploadAudioForAnalysis(
 
 export async function updateReviewStatus(
   id: number,
-  reviewStatus: "PENDING" | "CONFIRMED_FRAUD" | "FALSE_POSITIVE",
+  reviewStatus: ReviewStatus,
   reviewerNote?: string
 ): Promise<AudioRecording> {
   const res = await fetch(`/api/recordings/${id}/review`, {
@@ -111,11 +133,14 @@ export async function updateReviewStatus(
   return handleJson<AudioRecording>(res);
 }
 
-export async function reEvaluateHistory(): Promise<{
-  updatedCount: number;
-  message: string;
-}> {
+/** Starts the background re-scoring of stored transcripts (no new transcription). */
+export async function reEvaluateHistory(): Promise<ReEvaluationStatus> {
   const res = await fetch("/api/recordings/re-evaluate", { method: "POST" });
+  return handleJson(res);
+}
+
+export async function fetchReEvaluationStatus(): Promise<ReEvaluationStatus> {
+  const res = await fetch("/api/recordings/re-evaluate/status", { cache: "no-store" });
   return handleJson(res);
 }
 

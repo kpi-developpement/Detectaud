@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import type { NasSettings } from "@/lib/types";
-import { fetchAiStatus, fetchNasSettings, updateNasSettings } from "@/lib/api";
+import { fetchAiStatus, fetchNasSettings, purgeAudioCache, updateNasSettings } from "@/lib/api";
 import Badge from "../ui/Badge";
 import Button from "../ui/Button";
 import { Field, Select, TextInput } from "../ui/Field";
@@ -22,6 +22,21 @@ export default function SettingsView({ annotatedCount, onSaved, onNotify }: Prop
   const [password, setPassword] = useState("");
   const [ai, setAi] = useState<Record<string, unknown> | null>(null);
   const [saving, setSaving] = useState(false);
+  const [purging, setPurging] = useState(false);
+
+  const purge = async () => {
+    setPurging(true);
+    try {
+      const r = await purgeAudioCache();
+      onNotify(
+        `Cache audio : ${r.removedFiles ?? 0} fichier(s) supprimé(s), ${r.freedMb ?? 0} Mo libérés. Il reste ${r.cachedFiles ?? 0} fichier(s) (${r.cachedMb ?? 0} Mo).`
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "La purge du cache n'a pas abouti.");
+    } finally {
+      setPurging(false);
+    }
+  };
 
   useEffect(() => {
     fetchNasSettings().then(setForm).catch(() => {});
@@ -157,6 +172,21 @@ python ai-service/training/train_camembert_fraud.py \\
   --dataset ./kyntus_fraud_dataset.jsonl \\
   --output-dir ./ai-service/models/kyntus-fraud-camembert \\
   --epochs 4`}</pre>
+          </div>
+
+          <div className={styles.dataset}>
+            <div className={styles.datasetHead}>
+              <h3>Cache audio local</h3>
+            </div>
+            <p className={styles.muted}>
+              Les copies locales des appels sans anomalie sont purgées chaque nuit ; les alertes et appels qualifiés sont gardés. Un audio purgé est
+              re-téléchargé depuis le NAS à la prochaine écoute.
+            </p>
+            <div>
+              <Button id="btn-purge-cache" size="sm" loading={purging} onClick={purge}>
+                Purger maintenant
+              </Button>
+            </div>
           </div>
         </PanelBody>
       </Panel>

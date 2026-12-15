@@ -1,15 +1,50 @@
 .panel {
   display: flex;
   flex-direction: column;
-  max-height: calc(100vh - 150px);
-  position: sticky;
-  top: 132px;
+  height: 100%;
+  min-height: 0;
 }
 
 .list {
   list-style: none;
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: var(--s-2);
+}
+
+.more_row {
+  padding: var(--s-2) var(--s-2) var(--s-3);
+}
+
+.loadMore {
+  width: 100%;
+  padding: var(--s-2);
+  border-radius: 10px;
+  border: 1px dashed var(--line-strong);
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+  transition: background-color var(--dur-fast) var(--ease-out);
+}
+
+.loadMore:hover:not(:disabled) {
+  background: var(--fill-1);
+}
+
+.rel_suspect {
+  color: var(--suspect);
+  font-family: var(--font-sans);
+}
+
+.rel_fraud {
+  color: var(--fraud);
+  font-family: var(--font-sans);
+}
+
+.reviewMuted {
+  color: var(--ink-3);
+  font-family: var(--font-sans);
 }
 
 .row {
@@ -147,7 +182,8 @@
 .meta {
   display: flex;
   align-items: center;
-  gap: var(--s-2);
+  flex-wrap: wrap;
+  gap: 2px var(--s-2);
   font-size: var(--text-xs);
   color: var(--ink-3);
 }
@@ -199,7 +235,7 @@
 
 @media (max-width: 1100px) {
   .panel {
-    position: static;
-    max-height: 520px;
+    height: auto;
+    max-height: 60vh;
   }
 }
