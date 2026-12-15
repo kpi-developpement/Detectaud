@@ -1,11 +1,11 @@
 # Project: Detectaud
-_llm_extractor v3.0 · 2026-12-15 14:09 · 29 files · ~13,088 tokens_
+_llm_extractor v3.0 · 2026-12-15 15:36 · 29 files · ~13,098 tokens_
 
 > **How to read:** comments and import/using/package lines are stripped; files marked `[sig]` show signatures only: `{ … }` / `...` = body omitted; `[omitted]` = exists in the project but left out (token budget); `***` = redacted secret.
 
 ## Overview
 **Stack:** FastAPI, Python, Next.js 16, React 19, Three.js, R3F, TypeScript, Framer Motion, GSAP
-**Files:** tsx 34, css 29, java 23, py 14, ts 8, md 6, yaml 3, dockerfile 3, text 2, xml 2, json 2, bash 1, js 1
+**Files:** tsx 38, css 31, java 23, py 14, ts 8, md 6, yaml 3, dockerfile 3, text 2, xml 2, json 2, bash 1, js 1
 **Manifests:**
 - `ai-service/requirements.txt` — deps: fastapi, uvicorn, python-multipart, python-dotenv, pydantic, numpy, av, imageio-ffmpeg, ctranslate2, faster-whisper, httpx
 - `frontend/package.json` — scripts: dev=`next dev` | build=`next build` | start=`next start` | lint=`eslint` · deps: @react-three/fiber@9.8.2, framer-motion@15.0.2, geist@1.10.0, gsap@3.15.1, next@16.5.1, react@19.3.1, react-dom@19.3.1, three@0.187.0 · devDeps: @types/node, @types/react, @types/react-dom, @types/three, eslint, eslint-config-next, typescript
@@ -86,12 +86,13 @@ Detectaud/
         audit/ (12 files omitted)
         background/ (3 files omitted)
         folders/ (4 files omitted)
+        help/ (4 files omitted)
         keywords/ (4 files omitted)
         layout/ (10 files omitted)
         nas/ (6 files omitted)
         settings/ (2 files omitted)
         table/ (4 files omitted)
-        ui/ (10 files omitted)
+        ui/ (12 files omitted)
         README.md
       lib/ (4 files omitted)
     README.md
@@ -1320,4 +1321,4 @@ Bibliothèques : `three` + `@react-three/fiber` (fond), `gsap` (entrée et compt
 Toutes les animations respectent `prefers-reduced-motion`.
 ```
 ## Not included
-- omitted (budget): 99 files — see `[omitted]` in Structure
+- omitted (budget): 105 files — see `[omitted]` in Structure
