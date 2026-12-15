@@ -330,6 +330,8 @@ export default function DetectaudApp() {
                 onOpen={openDay}
                 onGoToNas={() => setTab("nas")}
                 scanRunning={scanning}
+                onChanged={() => loadWorkspace()}
+                onNotify={notify}
                 onOpenRecording={(folder, id) => {
                   openDay(folder);
                   setSelectedId(id);

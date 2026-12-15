@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.kyntus.detectaud.model.AudioRecording;
 import com.kyntus.detectaud.repository.AudioRecordingRepository;
 import com.kyntus.detectaud.service.AudioCacheService;
+import com.kyntus.detectaud.service.RecordingCleanupService;
 import com.kyntus.detectaud.service.RecordingQueryService;
 import com.kyntus.detectaud.service.ScanOrchestratorService;
 import org.springframework.core.io.FileSystemResource;
@@ -31,14 +32,17 @@ public class RecordingsController {
     private final ObjectMapper objectMapper;
     private final RecordingQueryService queries;
     private final AudioCacheService audioCache;
+    private final RecordingCleanupService cleanup;
 
     public RecordingsController(
             AudioRecordingRepository recordingRepo,
             ScanOrchestratorService scanOrchestrator,
             ObjectMapper objectMapper,
             RecordingQueryService queries,
-            AudioCacheService audioCache
+            AudioCacheService audioCache,
+            RecordingCleanupService cleanup
     ) {
+        this.cleanup = cleanup;
         this.queries = queries;
         this.audioCache = audioCache;
         this.recordingRepo = recordingRepo;
@@ -160,6 +164,28 @@ public class RecordingsController {
             return ResponseEntity.ok(saved);
         } catch (Exception ex) {
             return ResponseEntity.internalServerError().body(Map.of("error", ex.getMessage()));
+        }
+    }
+
+    /**
+     * Deletes analysis results of some folders (body: {"folders": [...], "keepQualified": true})
+     * or of everything ({"all": true}). Audio stays on the NAS; a new scan re-analyzes it.
+     */
+    @PostMapping("/recordings/clear")
+    public ResponseEntity<?> clearRecordings(@RequestBody Map<String, Object> body) {
+        boolean all = Boolean.TRUE.equals(body.get("all"));
+        boolean keepQualified = !Boolean.FALSE.equals(body.get("keepQualified"));
+        List<String> folders = new ArrayList<>();
+        if (body.get("folders") instanceof List<?> list) {
+            for (Object o : list) if (o != null && !o.toString().isBlank()) folders.add(o.toString().trim());
+        }
+        if (!all && folders.isEmpty()) {
+            return ResponseEntity.badRequest().body(Map.of("error", "Aucun dossier sélectionné."));
+        }
+        try {
+            return ResponseEntity.ok(cleanup.clear(all ? null : folders, keepQualified));
+        } catch (IllegalStateException ex) {
+            return ResponseEntity.status(409).body(Map.of("error", ex.getMessage()));
         }
     }
 
