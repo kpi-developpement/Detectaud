@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { clearRecordings, triggerNasScan } from "@/lib/api";
 import type { FolderStat } from "@/lib/types";
 import { DATE_FOLDER_RE, dayLabel } from "@/lib/format";
 import CountUp from "../animation/CountUp";
@@ -18,7 +19,13 @@ interface Props {
   onGoToNas: () => void;
   scanRunning: boolean;
   onOpenRecording: (folder: string, id: number) => void;
+  /** Reloads counters and folders after a cleanup or a rescan. */
+  onChanged: () => Promise<void> | void;
+  onNotify: (msg: string) => void;
 }
+
+/** What the confirmation bar is about to clear: some folders, or everything. */
+type Pending = { folders: string[]; all: boolean } | null;
 
 const when = new Intl.DateTimeFormat("fr-FR", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
 
@@ -29,9 +36,59 @@ function hours(sec: number): string {
 }
 
 /** Every NAS folder that already has analyzed calls, with counts and a direct link to its calls. */
-export default function FoldersView({ stats, onOpen, onGoToNas, scanRunning, onOpenRecording }: Props) {
+export default function FoldersView({ stats, onOpen, onGoToNas, scanRunning, onOpenRecording, onChanged, onNotify }: Props) {
   const [query, setQuery] = useState("");
   const [onlyAlerts, setOnlyAlerts] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [pending, setPending] = useState<Pending>(null);
+  const [keepQualified, setKeepQualified] = useState(true);
+  const [busy, setBusy] = useState<string | null>(null);
+
+  const toggle = (folder: string) =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(folder)) next.delete(folder);
+      else next.add(folder);
+      return next;
+    });
+
+  const rescan = async (folder: string) => {
+    setBusy(`scan:${folder}`);
+    try {
+      await triggerNasScan(folder, true);
+      onNotify(`Nouvelle analyse de ${folder} lancée : tous ses appels sont re-transcrits.`);
+      await onChanged();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Le scan n'a pas pu démarrer.");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const runClear = async (thenScan: boolean) => {
+    if (!pending) return;
+    setBusy("clear");
+    try {
+      const r = await clearRecordings({ folders: pending.folders, all: pending.all, keepQualified });
+      setSelected(new Set());
+      const what = pending.all ? "tous les dossiers" : pending.folders.length === 1 ? pending.folders[0] : `${pending.folders.length} dossiers`;
+      let msg = `${r.deletedRecordings.toLocaleString("fr-FR")} appel(s) supprimé(s) de ${what}`;
+      if (r.keptRecordings > 0) msg += `, ${r.keptRecordings} appel(s) qualifié(s) gardé(s)`;
+      if (thenScan) {
+        await triggerNasScan(pending.all ? "ALL" : pending.folders[0], false);
+        msg += ". Nouveau scan lancé.";
+      } else {
+        msg += ". Les audios restent sur le NAS : relancez un scan quand vous voulez.";
+      }
+      setPending(null);
+      onNotify(msg);
+      await onChanged();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Le nettoyage n'a pas abouti.");
+    } finally {
+      setBusy(null);
+    }
+  };
 
   const rows = useMemo(
     () =>
@@ -56,7 +113,33 @@ export default function FoldersView({ stats, onOpen, onGoToNas, scanRunning, onO
     [stats]
   );
 
+  const pendingCalls = pending
+    ? stats.filter((f) => pending.all || pending.folders.includes(f.dateFolder)).reduce((n, f) => n + f.total, 0)
+    : 0;
+  const allVisibleSelected = rows.length > 0 && rows.every((f) => selected.has(f.dateFolder));
+
   const columns: Column<FolderStat>[] = [
+    {
+      key: "select",
+      header: (
+        <input
+          type="checkbox"
+          aria-label="Tout sélectionner"
+          className={styles.box}
+          checked={allVisibleSelected}
+          onChange={() => setSelected(allVisibleSelected ? new Set() : new Set(rows.map((f) => f.dateFolder)))}
+        />
+      ),
+      render: (f) => (
+        <input
+          type="checkbox"
+          aria-label={`Sélectionner ${f.dateFolder}`}
+          className={styles.box}
+          checked={selected.has(f.dateFolder)}
+          onChange={() => toggle(f.dateFolder)}
+        />
+      ),
+    },
     {
       key: "folder",
       header: "Dossier",
@@ -123,9 +206,31 @@ export default function FoldersView({ stats, onOpen, onGoToNas, scanRunning, onO
       header: <span className="visually-hidden">Action</span>,
       align: "right",
       render: (f) => (
-        <Button size="sm" onClick={() => onOpen(f.dateFolder)}>
-          Voir les appels
-        </Button>
+        <span className={styles.rowActions}>
+          <Button size="sm" onClick={() => onOpen(f.dateFolder)}>
+            Voir les appels
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={scanRunning || !!busy}
+            loading={busy === `scan:${f.dateFolder}`}
+            onClick={() => rescan(f.dateFolder)}
+            title="Re-transcrit et ré-analyse tous les appels de ce dossier"
+          >
+            Ré-analyser
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            className={styles.danger}
+            disabled={scanRunning || !!busy}
+            onClick={() => setPending({ folders: [f.dateFolder], all: false })}
+            title="Supprimer les résultats de ce dossier"
+          >
+            Vider
+          </Button>
+        </span>
       ),
     },
   ];
@@ -177,9 +282,66 @@ export default function FoldersView({ stats, onOpen, onGoToNas, scanRunning, onO
                 <input type="checkbox" checked={onlyAlerts} onChange={(e) => setOnlyAlerts(e.target.checked)} />
                 Avec alertes seulement
               </label>
+              {selected.size > 0 && (
+                <Button
+                  size="sm"
+                  className={styles.danger}
+                  disabled={scanRunning || !!busy}
+                  onClick={() => setPending({ folders: Array.from(selected), all: false })}
+                >
+                  Vider la sélection ({selected.size})
+                </Button>
+              )}
+              <Button
+                size="sm"
+                variant="ghost"
+                className={styles.danger}
+                disabled={scanRunning || !!busy || stats.length === 0}
+                onClick={() => setPending({ folders: [], all: true })}
+              >
+                Tout vider
+              </Button>
             </div>
           }
         />
+        {scanRunning && (selected.size > 0 || pending) && (
+          <p className={styles.notice}>Un scan est en cours : arrêtez-le avant de vider ou ré-analyser des dossiers.</p>
+        )}
+        {pending && (
+          <div className={styles.confirm} role="alertdialog" aria-labelledby="clear-title">
+            <div className={styles.confirmText}>
+              <strong id="clear-title">
+                {pending.all
+                  ? "Vider tous les résultats d'analyse ?"
+                  : pending.folders.length === 1
+                  ? `Vider le dossier ${pending.folders[0]} ?`
+                  : `Vider ${pending.folders.length} dossiers ?`}
+              </strong>
+              <span>
+                {pendingCalls.toLocaleString("fr-FR")} appel(s) analysé(s) seront supprimés de Detectaud (transcriptions, scores, cache audio).
+                Les enregistrements restent sur le NAS : un nouveau scan les ré-analyse.
+                {pending.all && " L'historique des scans est aussi effacé si vous ne gardez pas les appels qualifiés."}
+              </span>
+              <label className={styles.check}>
+                <input type="checkbox" checked={keepQualified} onChange={(e) => setKeepQualified(e.target.checked)} />
+                Garder les appels déjà qualifiés (fraude confirmée, faux positif, erreur de transcription) : ils forment le jeu d&apos;entraînement
+              </label>
+            </div>
+            <div className={styles.confirmActions}>
+              <Button size="sm" variant="ghost" disabled={busy === "clear"} onClick={() => setPending(null)}>
+                Annuler
+              </Button>
+              {(pending.all || pending.folders.length === 1) && (
+                <Button size="sm" disabled={busy === "clear"} onClick={() => runClear(true)}>
+                  Vider et rescanner
+                </Button>
+              )}
+              <Button size="sm" variant="danger" loading={busy === "clear"} onClick={() => runClear(false)}>
+                Vider
+              </Button>
+            </div>
+          </div>
+        )}
         <DataTable
           caption="Dossiers analysés"
           columns={columns}

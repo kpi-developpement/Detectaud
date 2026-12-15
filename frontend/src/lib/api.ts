@@ -224,3 +224,20 @@ export async function fetchAiStatus(): Promise<Record<string, unknown>> {
   const res = await fetch("/api/ai/status", { cache: "no-store" });
   return handleJson(res);
 }
+
+export interface ClearResult {
+  deletedRecordings: number;
+  deletedCacheFiles: number;
+  deletedScanJobs: number;
+  keptRecordings: number;
+}
+
+/** Deletes analysis results (folders, or everything); the audio stays on the NAS. */
+export async function clearRecordings(opts: { folders?: string[]; all?: boolean; keepQualified: boolean }): Promise<ClearResult> {
+  const res = await fetch("/api/recordings/clear", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(opts),
+  });
+  return handleJson<ClearResult>(res);
+}

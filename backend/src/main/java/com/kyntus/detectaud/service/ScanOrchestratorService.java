@@ -549,4 +549,8 @@ public class ScanOrchestratorService {
     public boolean isScanRunning() {
         return scanInProgress.get();
     }
+
+    public boolean isReEvaluationRunning() {
+        return reEvalRunning.get();
+    }
 }
