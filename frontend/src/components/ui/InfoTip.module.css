@@ -1,0 +1,94 @@
+.trigger {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-inline: 4px;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ink-3);
+  font: italic 600 11px/1 var(--font-display);
+  cursor: pointer;
+  vertical-align: middle;
+  transition: color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out);
+}
+
+/* larger hit area without changing the drawn size */
+.trigger {
+  position: relative;
+}
+.trigger::after {
+  content: "";
+  position: absolute;
+  inset: -8px;
+}
+
+.trigger:hover,
+.on {
+  color: var(--gold);
+  border-color: var(--gold);
+  background: var(--gold-soft);
+}
+
+.trigger:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+}
+
+.bubble {
+  position: fixed;
+  z-index: 1000;
+  max-width: calc(100vw - 16px);
+  max-height: min(60vh, 420px);
+  overflow: auto;
+  padding: var(--s-3) var(--s-4);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--night-1-solid);
+  box-shadow: var(--shadow-panel);
+  color: var(--ink);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  text-align: left;
+  font-weight: 400;
+  font-style: normal;
+  text-transform: none;
+  letter-spacing: normal;
+  white-space: normal;
+}
+
+.title {
+  display: block;
+  margin-bottom: var(--s-1);
+  font-weight: 600;
+}
+
+.body {
+  color: var(--ink-2);
+}
+
+.body p {
+  margin: 0 0 var(--s-2);
+}
+
+.body p:last-child {
+  margin-bottom: 0;
+}
+
+.body ul {
+  margin: 0;
+  padding-left: 1.1em;
+}
+
+.body li {
+  margin: 2px 0;
+}
+
+.body b {
+  color: var(--ink);
+  font-weight: 600;
+}

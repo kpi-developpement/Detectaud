@@ -11,6 +11,7 @@ import { TextInput } from "../ui/Field";
 import { Panel, PanelHeader } from "../ui/Panel";
 import LiveScanPanel from "./LiveScanPanel";
 import styles from "./FoldersView.module.css";
+import Help from "../help/Help";
 
 interface Props {
   stats: FolderStat[];
@@ -263,7 +264,11 @@ export default function FoldersView({ stats, onOpen, onGoToNas, scanRunning, onO
 
       <Panel data-reveal>
         <PanelHeader
-          title="Dossiers analysés"
+          title={
+            <>
+              Dossiers analysés <Help k="folders" />
+            </>
+          }
           subtitle="Chaque jour du NAS déjà traité. Cliquez un dossier pour ouvrir ses appels."
           actions={
             <div className={styles.tools}>

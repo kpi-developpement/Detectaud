@@ -2,6 +2,7 @@
 
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { formatTime } from "@/lib/format";
+import Help from "../help/Help";
 import styles from "./AudioTimeline.module.css";
 
 export interface AudioTimelineHandle {
@@ -153,6 +154,7 @@ const AudioTimeline = forwardRef<AudioTimelineHandle, Props>(function AudioTimel
       <span className={`${styles.clock} mono`}>
         {formatTime(time)} <span>/ {formatTime(total)}</span>
       </span>
+      {markers.length > 0 && <Help k="timeline" />}
     </div>
   );
 });

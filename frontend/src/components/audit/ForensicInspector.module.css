@@ -357,7 +357,7 @@
   gap: 2px;
 }
 
-.discarded button {
+.discarded li button {
   width: 100%;
   display: flex;
   align-items: baseline;
@@ -367,7 +367,7 @@
   text-align: left;
 }
 
-.discarded button:hover {
+.discarded li button:hover {
   background: var(--fill-1);
 }
 
@@ -535,4 +535,15 @@
   color: var(--gold);
   text-decoration: underline;
   text-underline-offset: 3px;
+}
+
+/* "i" buttons */
+.riskHelp {
+  display: inline-flex;
+  margin-left: calc(-1 * var(--s-2));
+}
+
+.synHelp {
+  float: right;
+  margin: -2px -4px 0 var(--s-2);
 }

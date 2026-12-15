@@ -8,6 +8,7 @@ import { parseCallName, verdictLabel, verdictTone } from "@/lib/format";
 import Badge from "../ui/Badge";
 import { Panel, PanelHeader } from "../ui/Panel";
 import styles from "./LiveScanPanel.module.css";
+import Help from "../help/Help";
 
 interface Props {
   scanRunning: boolean;
@@ -56,7 +57,11 @@ export default function LiveScanPanel({ scanRunning, onOpenRecording }: Props) {
   return (
     <Panel data-reveal>
       <PanelHeader
-        title={live.running ? "Analyse en direct" : "Dernier scan"}
+        title={
+          <>
+            {live.running ? "Analyse en direct" : "Dernier scan"} <Help k="live" />
+          </>
+        }
         subtitle={
           live.running
             ? `${live.inFlight.length} appel(s) en cours d'analyse${live.currentFolder ? ` · dossier ${live.currentFolder}` : ""}`
