@@ -1,0 +1,156 @@
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 900;
+  display: grid;
+  place-items: center;
+  padding: var(--s-4);
+  background: rgba(11, 17, 48, 0.45);
+  animation: fade var(--dur-base) var(--ease-out);
+}
+
+.dialog {
+  position: relative;
+  width: min(1080px, 100%);
+  max-height: min(88dvh, 900px);
+  overflow: auto;
+  padding: var(--s-6);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-panel);
+  background: var(--night-1-solid);
+  box-shadow: var(--shadow-panel);
+  color: var(--ink);
+}
+
+.head {
+  padding-right: var(--s-8);
+  margin-bottom: var(--s-4);
+}
+
+.head h2 {
+  margin: 0 0 var(--s-1);
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: var(--text-2xl);
+}
+
+.head p {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+  max-width: 70ch;
+}
+
+.i {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  font: italic 600 10px/1 var(--font-display);
+  color: var(--ink-3);
+  vertical-align: 1px;
+}
+
+.close {
+  position: absolute;
+  top: var(--s-4);
+  right: var(--s-4);
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.close:hover {
+  color: var(--ink);
+  border-color: var(--line-strong);
+}
+
+.close:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+}
+
+.badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  margin-bottom: var(--s-5);
+}
+
+.grid {
+  columns: 3 300px;
+  column-gap: var(--s-4);
+}
+
+.card {
+  break-inside: avoid;
+  margin-bottom: var(--s-4);
+  padding: var(--s-3) var(--s-4);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--fill-1);
+}
+
+.card h3 {
+  margin: 0 0 var(--s-2);
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+.body {
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
+.body p {
+  margin: 0 0 var(--s-2);
+}
+
+.body p:last-child {
+  margin-bottom: 0;
+}
+
+.body ul {
+  margin: 0 0 var(--s-2);
+  padding-left: 1.1em;
+}
+
+.body ul:last-child {
+  margin-bottom: 0;
+}
+
+.body li {
+  margin: 3px 0;
+}
+
+.body b {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .backdrop {
+    animation: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .dialog {
+    padding: var(--s-4);
+  }
+}

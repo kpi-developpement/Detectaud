@@ -13,6 +13,9 @@ import {
   verdictLabel,
   verdictTone,
 } from "@/lib/format";
+import Help from "../help/Help";
+import { HELP } from "../help/glossary";
+import InfoTip from "../ui/InfoTip";
 import FadeSwap from "../animation/FadeSwap";
 import Badge from "../ui/Badge";
 import Button from "../ui/Button";
@@ -187,8 +190,12 @@ export default function ForensicInspector({ recording, loading, onUpdated, onNot
     if (Date.now() - manualScrollAt.current < FOLLOW_PAUSE_MS) return;
     const el = box.children[currentSeg] as HTMLElement | undefined;
     if (!el) return;
-    const top = el.offsetTop - box.offsetTop;
-    if (top < box.scrollTop || top + el.offsetHeight > box.scrollTop + box.clientHeight) {
+    // Positions measured on screen: the list is position:relative, so offsetTop values
+    // are relative to it and subtracting the list's own offset sent the box back to the top.
+    const boxRect = box.getBoundingClientRect();
+    const r = el.getBoundingClientRect();
+    if (r.top < boxRect.top || r.bottom > boxRect.bottom) {
+      const top = r.top - boxRect.top + box.scrollTop;
       box.scrollTo({ top: Math.max(0, top - box.clientHeight / 3), behavior: "smooth" });
     }
   }, [currentSeg, playing]);
@@ -290,6 +297,19 @@ export default function ForensicInspector({ recording, loading, onUpdated, onNot
                 )}
               </span>
             </div>
+            <span className={styles.riskHelp}>
+              <InfoTip title="Score, verdict et fiabilité">
+                {HELP.score.body}
+                <p><b>{HELP.verdicts.title}</b></p>
+                {HELP.verdicts.body}
+                {reliability && hasSpeech && (
+                  <>
+                    <p><b>{HELP.reliability.title}</b></p>
+                    {HELP.reliability.body}
+                  </>
+                )}
+              </InfoTip>
+            </span>
             <Button id="btn-reanalyze" size="sm" variant={tone === "error" ? "primary" : "ghost"} loading={reanalyzing} onClick={reanalyze}>
               Ré-analyser
             </Button>
@@ -316,6 +336,9 @@ export default function ForensicInspector({ recording, loading, onUpdated, onNot
 
           {hasSpeech && (
             <section className={`${styles.synthesis} ${styles[`syn_${tone}`] ?? ""}`} aria-label="Synthèse">
+              <span className={styles.synHelp}>
+                <Help k="synthesis" />
+              </span>
               <p className={styles.synText}>{recording.aiExplanation || "Pas d'explication pour cet appel."}</p>
               {(llm || recording.potentialFalsePositiveHint) && (
                 <div className={styles.synTags}>
@@ -329,7 +352,10 @@ export default function ForensicInspector({ recording, loading, onUpdated, onNot
           {moments.length > 0 && (
             <section aria-label="Moments suspects">
               <div className={styles.sectionHead}>
-                <h3>Moments suspects</h3>
+                <h3>
+                  Moments suspects <Help k="moments" />
+                  {moments.some((mo) => mo.items.some((it) => it.kind === "ai")) && <Help k="aiSignals" />}
+                </h3>
                 <span>
                   {moments.length} passage{moments.length > 1 ? "s" : ""}
                 </span>
@@ -380,6 +406,7 @@ export default function ForensicInspector({ recording, loading, onUpdated, onNot
             <details className={styles.discarded}>
               <summary>
                 {discarded.length} détection{discarded.length > 1 ? "s" : ""} écartée{discarded.length > 1 ? "s" : ""} automatiquement
+                <Help k="discarded" />
               </summary>
               <ul>
                 {discarded.map((m, i) => (
@@ -401,7 +428,9 @@ export default function ForensicInspector({ recording, loading, onUpdated, onNot
           {hasSpeech && (
             <section className={styles.transcript}>
               <div className={styles.sectionHead}>
-                <h3>Transcription</h3>
+                <h3>
+                  Transcription <Help k="transcript" />
+                </h3>
                 <span>
                   {segments.length} passage{segments.length > 1 ? "s" : ""}
                   {segments.some((s) => s.words?.length) && " · mots incertains soulignés"}
@@ -477,6 +506,7 @@ export default function ForensicInspector({ recording, loading, onUpdated, onNot
           )}
           <div className={styles.reviewBar}>
             <Badge tone={reviewTone}>{REVIEW_LABEL[recording.reviewStatus] ?? "À qualifier"}</Badge>
+            <Help k="review" />
             <button type="button" className={styles.noteToggle} onClick={() => setNoteOpen((v) => !v)} aria-expanded={noteOpen}>
               {noteOpen ? "Masquer la note" : note ? "Note ✎" : "Ajouter une note"}
             </button>

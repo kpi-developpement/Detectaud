@@ -29,6 +29,7 @@ import NasView from "../nas/NasView";
 import SettingsView from "../settings/SettingsView";
 import Button from "../ui/Button";
 import styles from "./DetectaudApp.module.css";
+import LegendDialog from "../help/LegendDialog";
 
 // WebGL only on the client, loaded after the UI
 const InteractiveBackground = dynamic(() => import("../background/InteractiveBackground"), { ssr: false });
@@ -65,6 +66,8 @@ const DEFAULT_UNC = "\\\\nas.kyntus.fr\\Enregistrement\\audio_mails";
 
 export default function DetectaudApp() {
   const [tab, setTab] = useState<TabId>("audit");
+  const [legendOpen, setLegendOpen] = useState(false);
+  const closeLegend = useCallback(() => setLegendOpen(false), []);
   const [overview, setOverview] = useState<OverviewStats | null>(null);
   const [recordings, setRecordings] = useState<RecordingSummary[]>([]);
   const [total, setTotal] = useState(0);
@@ -280,6 +283,9 @@ export default function DetectaudApp() {
                 hidden
                 onChange={onUpload}
               />
+              <Button id="btn-legend" variant="ghost" onClick={() => setLegendOpen(true)} aria-haspopup="dialog">
+                Légende
+              </Button>
               <ThemeToggle theme={theme} onToggle={toggleTheme} />
               <Button id="btn-upload-audio" loading={uploading} onClick={() => fileInput.current?.click()}>
                 Analyser un fichier
@@ -364,6 +370,7 @@ export default function DetectaudApp() {
         </main>
       </PageReveal>
       <Toast message={toast} onClose={() => setToast(null)} />
+      <LegendDialog open={legendOpen} onClose={closeLegend} />
     </>
   );
 }

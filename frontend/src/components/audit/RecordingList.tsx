@@ -8,6 +8,8 @@ import Badge from "../ui/Badge";
 import EmptyState from "../ui/EmptyState";
 import { Panel, PanelHeader } from "../ui/Panel";
 import styles from "./RecordingList.module.css";
+import { HELP } from "../help/glossary";
+import InfoTip from "../ui/InfoTip";
 
 interface Props {
   recordings: RecordingSummary[];
@@ -44,7 +46,17 @@ export default function RecordingList({ recordings, total, onLoadMore, loadingMo
   return (
     <Panel className={styles.panel} aria-label="Enregistrements" data-reveal>
       <PanelHeader
-        title="Enregistrements"
+        title={
+          <>
+            Enregistrements{" "}
+            <InfoTip title="Verdicts et score">
+              {HELP.verdicts.body}
+              <p><b>{HELP.score.title}</b></p>
+              {HELP.score.body}
+              <p><b>« transcription moyenne / faible »</b> sous un appel : la fiabilité du texte (voir la légende).</p>
+            </InfoTip>
+          </>
+        }
         subtitle={
           total > 0
             ? `${recordings.length.toLocaleString("fr-FR")} affichés sur ${total.toLocaleString("fr-FR")}`
