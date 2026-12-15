@@ -135,6 +135,30 @@ FRENCH_INFLECTION_PREFIXES: Dict[str, Tuple[str, ...]] = {
 WORD_TOKEN_RE = re.compile(r"[A-Za-zÀ-ÖØ-öø-ÿ0-9_]+", re.UNICODE)
 
 
+# Everyday phrasings that contain a keyword but are not suspicious ("ça vous arrange ?").
+# Key = normalized keyword; value = regex on the normalized segment text, tested around the match.
+BENIGN_CONTEXTS = {
+    "arrange": re.compile(r"\b(ca|cela|si ca|si cela)\s+(vous|nous|te|me|m|t|lui|leur)\s*'?\s*arrang"),
+    "arranger": re.compile(r"\b(ca|cela|si ca|si cela)\s+(vous|nous|te|me|m|t|lui|leur)\s*'?\s*arrang"),
+}
+
+
+def _is_benign(norm_kw: str, norm_seg: str, start: int, end: int) -> bool:
+    rx = BENIGN_CONTEXTS.get(norm_kw)
+    if rx is None:
+        return False
+    window = norm_seg[max(0, start - 30): end + 5]
+    return bool(rx.search(window))
+
+
+def _time_at(seg: TranscriptSegment, char_index: int) -> float:
+    """Whisper only times whole segments: estimate a word's time from its position in the segment text."""
+    text_len = max(1, len(seg.text))
+    span = max(0.0, seg.end_sec - seg.start_sec)
+    ratio = min(1.0, max(0.0, char_index / text_len))
+    return round(seg.start_sec + span * ratio, 2)
+
+
 def get_default_keywords() -> List[KeywordInput]:
     items: List[KeywordInput] = []
     seen = set()
@@ -258,6 +282,8 @@ def scan_keywords_in_segments(
         seg_text = seg.text.strip()
         if not seg_text:
             continue
+        seg = TranscriptSegment(start_sec=seg.start_sec, end_sec=seg.end_sec, text=seg_text)
+        norm_seg_full = strip_accents(seg_text)
 
         # 1. Single-word token matching
         for token_match in WORD_TOKEN_RE.finditer(seg_text):
@@ -265,6 +291,8 @@ def scan_keywords_in_segments(
             norm_token = strip_accents(raw_token)
             for orig_term, norm_kw, list_name in single_word_rules:
                 m_type = _token_matches_keyword(norm_token, norm_kw)
+                if m_type and _is_benign(norm_kw, norm_seg_full, token_match.start(), token_match.end()):
+                    break
                 if m_type:
                     matches.append(
                         KeywordMatchOut(
@@ -272,8 +300,8 @@ def scan_keywords_in_segments(
                             matched_text=raw_token,
                             list_name=list_name,
                             match_type=m_type,
-                            timestamp_sec=seg.start_sec,
-                            end_timestamp_sec=seg.end_sec,
+                            timestamp_sec=_time_at(seg, token_match.start()),
+                            end_timestamp_sec=_time_at(seg, token_match.end()),
                             context_snippet=seg_text,
                         )
                     )
@@ -284,15 +312,16 @@ def scan_keywords_in_segments(
             norm_seg = strip_accents(seg_text)
             for orig_term, norm_phrase, list_name in multi_word_rules:
                 pattern = r"\b" + re.escape(norm_phrase) + r"\b"
-                if re.search(pattern, norm_seg):
+                found = re.search(pattern, norm_seg)
+                if found:
                     matches.append(
                         KeywordMatchOut(
                             keyword=orig_term,
                             matched_text=orig_term,
                             list_name=list_name,
                             match_type="EXACT",
-                            timestamp_sec=seg.start_sec,
-                            end_timestamp_sec=seg.end_sec,
+                            timestamp_sec=_time_at(seg, found.start()),
+                            end_timestamp_sec=_time_at(seg, found.end()),
                             context_snippet=seg_text,
                         )
                     )

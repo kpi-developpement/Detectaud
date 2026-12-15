@@ -99,6 +99,9 @@ public class RecordingsController {
             m.put("fraud", row[2] == null ? 0 : ((Number) row[2]).longValue());
             m.put("errors", row[3] == null ? 0 : ((Number) row[3]).longValue());
             m.put("noSpeech", row[4] == null ? 0 : ((Number) row[4]).longValue());
+            m.put("suspect", row[5] == null ? 0 : ((Number) row[5]).longValue());
+            m.put("totalDurationSec", row[6] == null ? 0 : Math.round(((Number) row[6]).doubleValue()));
+            m.put("lastAnalyzedAt", row[7]);
             out.add(m);
         }
         return out;

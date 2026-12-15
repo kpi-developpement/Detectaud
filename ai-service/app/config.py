@@ -36,6 +36,14 @@ class Settings:
     WHISPER_CPU_THREADS: int = int(os.getenv("WHISPER_CPU_THREADS", "0"))
     # 1 = greedy (fastest), 5 = most accurate. 2 is a good speed/accuracy trade-off for keywords.
     WHISPER_BEAM_SIZE: int = max(1, int(os.getenv("WHISPER_BEAM_SIZE", "2")))
+    # Vocabulary Whisper should recognise (company, clients, jargon). Space or comma separated.
+    WHISPER_HOTWORDS: str = os.getenv(
+        "WHISPER_HOTWORDS",
+        "Kyntus, Orange, SFR, Bouygues, Free, fibre, box, Livebox, technicien, intervention, raccordement, partenaire",
+    )
+    # Audio shorter than this (seconds) or quieter than this RMS is classified NO_SPEECH without running Whisper
+    MIN_AUDIO_SEC: float = float(os.getenv("MIN_AUDIO_SEC", "1.5"))
+    SILENCE_RMS: float = float(os.getenv("SILENCE_RMS", "0.003"))
     # GPU only: batched inference (huge speed-up on CUDA). 0 disables.
     WHISPER_BATCH_SIZE: int = int(os.getenv("WHISPER_BATCH_SIZE", "8"))
 

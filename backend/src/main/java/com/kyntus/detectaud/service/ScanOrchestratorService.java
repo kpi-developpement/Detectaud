@@ -45,6 +45,7 @@ public class ScanOrchestratorService {
     private final ScanJobRepository scanJobRepo;
     private final NasSettingsRepository nasSettingsRepo;
     private final ObjectMapper objectMapper;
+    private final LiveScanTracker live;
 
     private final AtomicBoolean scanInProgress = new AtomicBoolean(false);
 
@@ -61,8 +62,10 @@ public class ScanOrchestratorService {
             AudioRecordingRepository recordingRepo,
             ScanJobRepository scanJobRepo,
             NasSettingsRepository nasSettingsRepo,
-            ObjectMapper objectMapper
+            ObjectMapper objectMapper,
+            LiveScanTracker live
     ) {
+        this.live = live;
         this.smbNasService = smbNasService;
         this.aiClientService = aiClientService;
         this.recordingRepo = recordingRepo;
@@ -148,6 +151,7 @@ public class ScanOrchestratorService {
         AtomicLong lastSave = new AtomicLong();
         String sourceUsed = "?";
 
+        live.start(jobId);
         try (SmbNasService.ScanSession session = smbNasService.openScanSession(parallelism)) {
             sourceUsed = session.source();
             final String note = session.note();
@@ -191,6 +195,7 @@ public class ScanOrchestratorService {
                     smbNasService.locate(r).ifPresent(retry::add);
                 }
                 batches.add(retry);
+                for (SmbNasService.DiscoveredAudio d : retry) live.listed(d.dateFolder(), 1);
             } else if (folderFilter.isEmpty() && !session.rootFiles().isEmpty()) {
                 batches.add(session.rootFiles());
             }
@@ -202,8 +207,10 @@ public class ScanOrchestratorService {
                     batch = batches.remove(0);
                 } else if (folderIt.hasNext()) {
                     String folder = folderIt.next();
+                    live.listing(folder);
                     try {
                         batch = session.listFolder(folder);
+                        live.listed(folder, batch.size());
                     } catch (Exception folderEx) {
                         log.warn("Scan #{} : dossier {} ignoré ({})", jobId, folder, folderEx.getMessage());
                         continue;
@@ -219,15 +226,21 @@ public class ScanOrchestratorService {
                     discovered.incrementAndGet();
                     if (alreadyDone.contains(item.remotePath())) {
                         skipped.incrementAndGet();
+                        live.skipped(item.dateFolder());
                         continue;
                     }
                     inFlight.acquire();
                     workers.submit(() -> {
+                        live.begin(item.remotePath(), item.fileName(), item.dateFolder(), item.fileSizeBytes());
                         try {
-                            if (processOne(session, item)) fraud.incrementAndGet();
+                            AudioRecording rec = processOne(session, item);
+                            if (rec.isFraudDetected()) fraud.incrementAndGet();
                             analyzed.incrementAndGet();
+                            live.finish(item.remotePath(), rec.getId(), item.fileName(), item.dateFolder(),
+                                    rec.getVerdict(), rec.getRiskScore(), rec.getDurationSec(), rec.isFraudDetected());
                         } catch (Exception ex) {
                             failed.incrementAndGet();
+                            live.finish(item.remotePath(), null, item.fileName(), item.dateFolder(), "ERROR", 0, null, false);
                         } finally {
                             inFlight.release();
                             progress.run();
@@ -269,8 +282,8 @@ public class ScanOrchestratorService {
         }
     }
 
-    /** Downloads, analyzes and stores one audio. Returns true when fraud was detected. */
-    private boolean processOne(SmbNasService.ScanSession session, SmbNasService.DiscoveredAudio item) throws Exception {
+    /** Downloads, analyzes and stores one audio. */
+    private AudioRecording processOne(SmbNasService.ScanSession session, SmbNasService.DiscoveredAudio item) throws Exception {
         Optional<AudioRecording> existingOpt = recordingRepo.findByRemotePath(item.remotePath());
         Path cachedAudio = null;
         try {
@@ -280,8 +293,7 @@ public class ScanOrchestratorService {
             AudioRecording rec = existingOpt.orElseGet(AudioRecording::new);
             fillFileInfo(rec, item, cachedAudio);
             populateRecordingFromAiJson(rec, aiResult);
-            recordingRepo.save(rec);
-            return rec.isFraudDetected();
+            return recordingRepo.save(rec);
         } catch (Exception fileEx) {
             log.error("Failed analyzing audio {}: {}", item.remotePath(), fileEx.getMessage());
             AudioRecording errRec = existingOpt.orElseGet(AudioRecording::new);
@@ -429,6 +441,10 @@ public class ScanOrchestratorService {
             );
         }
         return Set.of(target);
+    }
+
+    public Map<String, Object> liveStatus() {
+        return live.snapshot(scanInProgress.get());
     }
 
     public boolean isScanRunning() {

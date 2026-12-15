@@ -3,7 +3,7 @@
 import { motion } from "framer-motion";
 import styles from "./NavTabs.module.css";
 
-export type TabId = "audit" | "nas" | "keywords" | "settings";
+export type TabId = "audit" | "folders" | "nas" | "keywords" | "settings";
 
 export interface TabDef {
   id: TabId;

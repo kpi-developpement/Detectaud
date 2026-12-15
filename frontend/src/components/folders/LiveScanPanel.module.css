@@ -1,0 +1,124 @@
+.grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s-6);
+  padding: var(--s-5) var(--s-6) var(--s-6);
+}
+
+.h {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--ink-3);
+  margin: var(--s-2) 0 var(--s-3);
+}
+
+.h:not(:first-child) {
+  margin-top: var(--s-6);
+}
+
+.muted {
+  font-size: var(--text-sm);
+  color: var(--ink-3);
+}
+
+.list,
+.folders {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+
+.row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  padding: var(--s-2) var(--s-3);
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--fill-1);
+  text-align: left;
+}
+
+button.row:not(:disabled):hover {
+  border-color: var(--accent-line);
+  background: var(--fill-2);
+}
+
+.main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  font-size: var(--text-sm);
+}
+
+.main :global(.mono) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sub {
+  font-size: var(--text-xs);
+  color: var(--ink-3);
+}
+
+.time {
+  font-size: var(--text-xs);
+  color: var(--ink-2);
+}
+
+.pulse {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--gold);
+  box-shadow: 0 0 0 0 rgba(var(--gold-rgb), 0.6);
+  animation: pulse 1.4s var(--ease-out) infinite;
+  flex-shrink: 0;
+}
+
+@keyframes pulse {
+  to {
+    box-shadow: 0 0 0 8px rgba(var(--gold-rgb), 0);
+  }
+}
+
+.folderHead {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s-3);
+  font-size: var(--text-sm);
+  margin-bottom: 4px;
+  flex-wrap: wrap;
+}
+
+.fraud {
+  color: var(--fraud);
+  font-weight: 600;
+}
+
+.bar {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--fill-2);
+  overflow: hidden;
+}
+
+.bar span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--gold), var(--gold-bright));
+  transition: width var(--dur-base) var(--ease-out);
+}
+
+@media (max-width: 900px) {
+  .grid {
+    grid-template-columns: 1fr;
+  }
+}

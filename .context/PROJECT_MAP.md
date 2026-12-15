@@ -1,17 +1,17 @@
 # Project: Detectaud
-_llm_extractor v3.0 · 2026-12-14 15:53 · 26 files · ~13,442 tokens_
+_llm_extractor v3.0 · 2026-12-15 10:45 · 26 files · ~12,972 tokens_
 
 > **How to read:** comments and import/using/package lines are stripped; files marked `[sig]` show signatures only: `{ … }` / `...` = body omitted; `[omitted]` = exists in the project but left out (token budget); `***` = redacted secret.
 
 ## Overview
 **Stack:** FastAPI, Python, Next.js 16, React 19, Three.js, R3F, TypeScript, Framer Motion, GSAP
-**Files:** tsx 32, css 27, java 17, py 9, ts 8, md 6, yaml 3, dockerfile 3, text 2, xml 2, json 2, bash 1, js 1
+**Files:** tsx 34, css 29, java 18, py 9, ts 8, md 6, yaml 3, dockerfile 3, text 2, xml 2, json 2, bash 1, js 1
 **Manifests:**
 - `ai-service/requirements.txt` — deps: fastapi, uvicorn, python-multipart, python-dotenv, pydantic, numpy, av, imageio-ffmpeg, ctranslate2, faster-whisper, httpx
 - `frontend/package.json` — scripts: dev=`next dev` | build=`next build` | start=`next start` | lint=`eslint` · deps: @react-three/fiber@9.8.2, framer-motion@15.0.2, geist@1.10.0, gsap@3.15.1, next@16.5.1, react@19.3.1, react-dom@19.3.1, three@0.187.0 · devDeps: @types/node, @types/react, @types/react-dom, @types/three, eslint, eslint-config-next, typescript
 
 ### API endpoints
-- **DashboardAndScanController**: GET /api/overview (getOverview) · GET /api/scans (listScans) · POST /api/scans/trigger (triggerScan) · GET /api/nas/settings (getNasSettings) · PUT /api/nas/settings (updateNasSettings) · POST /api/nas/test (testNasConnection) · GET /api/nas/folders (listNasFolders) · GET /api/ai/status (getAiStatus)
+- **DashboardAndScanController**: GET /api/overview (getOverview) · GET /api/scans/live (liveScan) · GET /api/scans (listScans) · POST /api/scans/trigger (triggerScan) · GET /api/nas/settings (getNasSettings) · PUT /api/nas/settings (updateNasSettings) · POST /api/nas/test (testNasConnection) · GET /api/nas/folders (listNasFolders) · GET /api/ai/status (getAiStatus)
 - **KeywordController**: GET /api/keywords (listAll) · POST /api/keywords (createKeyword) · POST /api/keywords/bulk (bulkAddKeywords) · PATCH /api/keywords/{id} (updateKeyword) · DELETE /api/keywords/{id} (deleteKeyword)
 - **RecordingsController**: GET /api/recordings (listRecordings) · GET /api/recordings/folder-stats (folderStats) · POST /api/recordings/{id}/reanalyze (reanalyze) · GET /api/recordings/{id} (getRecording) · GET /api/recordings/{id}/audio (streamAudio) · PATCH /api/recordings/{id}/review (reviewRecording) · POST /api/recordings/upload (uploadAndAnalyze) · POST /api/recordings/re-evaluate (reEvaluateTranscripts) · GET /api/dataset/export.jsonl (exportAnnotatedDatasetJsonl)
 - **ai-service/app/main.py**: GET /health · GET /models/status · POST /analyze-text · POST /analyze-audio
@@ -31,11 +31,11 @@ Detectaud/
     app/
       __init__.py
       config.py
-      keyword_engine.py [sig]
       main.py [sig]
       schemas.py
       semantic_fraud.py [sig]
       transcriber.py [sig]
+      keyword_engine.py [omitted]
     training/
       train_camembert_fraud.py [sig]
     Dockerfile
@@ -57,6 +57,7 @@ Detectaud/
         repository/ (4 files omitted)
         service/
           AiClientService.java [sig]
+          LiveScanTracker.java [sig]
           ScanOrchestratorService.java [omitted]
           SmbNasService.java [omitted]
         DetectaudApplication.java
@@ -77,6 +78,7 @@ Detectaud/
         app/ (2 files omitted)
         audit/ (12 files omitted)
         background/ (3 files omitted)
+        folders/ (4 files omitted)
         keywords/ (4 files omitted)
         layout/ (10 files omitted)
         nas/ (6 files omitted)
@@ -242,6 +244,12 @@ class Settings:
     WHISPER_NUM_WORKERS: int = max(1, int(os.getenv("WHISPER_NUM_WORKERS", "3")))
     WHISPER_CPU_THREADS: int = int(os.getenv("WHISPER_CPU_THREADS", "0"))
     WHISPER_BEAM_SIZE: int = max(1, int(os.getenv("WHISPER_BEAM_SIZE", "2")))
+    WHISPER_HOTWORDS: str = os.getenv(
+        "WHISPER_HOTWORDS",
+        "Kyntus, Orange, SFR, Bouygues, Free, fibre, box, Livebox, technicien, intervention, raccordement, partenaire",
+    )
+    MIN_AUDIO_SEC: float = float(os.getenv("MIN_AUDIO_SEC", "1.5"))
+    SILENCE_RMS: float = float(os.getenv("SILENCE_RMS", "0.003"))
     WHISPER_BATCH_SIZE: int = int(os.getenv("WHISPER_BATCH_SIZE", "8"))
 
     CUSTOM_CAMEMBERT_MODEL_DIR: str = _resolve_dir(
@@ -252,154 +260,6 @@ class Settings:
     LOCAL_OLLAMA_MODEL: str = os.getenv("LOCAL_OLLAMA_MODEL", "qwen2.5:3b").strip()
 
 settings = Settings()
-```
-
-### ai-service/app/keyword_engine.py · signatures only
-```py
-import re
-import unicodedata
-from typing import Dict, List, Optional, Tuple
-
-from .schemas import KeywordInput, KeywordMatchOut, TranscriptSegment
-
-DEFAULT_LISTE_1: List[str] = [
-    "Virement",
-    "Argent",
-    "Cash",
-    "Commission",
-    "Pourboire",
-    "RIB",
-    "Contrepartie",
-    "Cadeau",
-    "Arrange",
-    "Arrangement",
-    "Dépanne",
-    "Faveur",
-    "Geste",
-    "Deal",
-    "Discret",
-    "Secret",
-    "Efface",
-    "Supprime",
-    "WhatsApp",
-    "Perso",
-    "Privé",
-    "Régale",
-    "Réserve",
-    "Facturation",
-    "Facebook",
-    "Tinder",
-]
-
-DEFAULT_LISTE_2: List[str] = [
-    "Dédommager",
-    "Compenser",
-    "Rétribuer",
-    "Récompenser",
-    "Liquide",
-    "Recharge",
-    "Ascenseur",
-    "Gagnant",
-    "Négocier",
-    "Motiver",
-    "Soigner",
-    "Convenu",
-    "Promis",
-    "Habitué",
-    "Raccroche",
-    "Ailleurs",
-    "Tracé",
-    "Masqué",
-    "Couvrir",
-    "Balancer",
-    "Coincer",
-    "Virer",
-    "Préviens",
-    "Privilégie",
-    "Exclusivité",
-    "Indicatif",
-    "Bip",
-    "Pseudo",
-    "Antidater",
-    "Falsifier",
-    "Simuler",
-    "Réutiliser",
-    "Photo",
-    "Profil",
-]
-
-def strip_accents(text: str) -> str:
-    ...
-
-FRENCH_INFLECTION_PREFIXES: Dict[str, Tuple[str, ...]] = {
-    "arrange": ("arrang",),
-    "arrangement": ("arrangement",),
-    "depanne": ("depann",),
-    "efface": ("effac",),
-    "supprime": ("supprim",),
-    "regale": ("regal",),
-    "dedommager": ("dedommag",),
-    "compenser": ("compens",),
-    "retribuer": ("retribu",),
-    "recompenser": ("recompens",),
-    "negocier": ("negoci",),
-    "motiver": ("motiv",),
-    "soigner": ("soign",),
-    "raccroche": ("raccroch",),
-    "couvrir": ("couvr", "couvert"),
-    "balancer": ("balanc",),
-    "coincer": ("coinc",),
-    "previens": ("preven", "previen", "prevenu"),
-    "privilegie": ("privilegi",),
-    "antidater": ("antidat",),
-    "falsifier": ("falsifi",),
-    "simuler": ("simul",),
-    "reutiliser": ("reutilis",),
-    "discret": ("discret", "discretement"),
-    "secret": ("secret", "secretement"),
-    "prive": ("prive", "privee", "prives", "privees"),
-    "virement": ("virement", "virements"),
-    "cadeau": ("cadeau", "cadeaux"),
-    "commission": ("commission", "commissions"),
-    "pourboire": ("pourboire", "pourboires"),
-    "contrepartie": ("contrepartie", "contreparties"),
-    "faveur": ("faveur", "faveurs"),
-    "geste": ("geste", "gestes"),
-    "deal": ("deal", "deals"),
-    "liquide": ("liquide", "liquides"),
-    "recharge": ("recharge", "recharges", "recharger"),
-    "gagnant": ("gagnant", "gagnants", "gagnante"),
-    "convenu": ("convenu", "convenue", "convenus"),
-    "promis": ("promis", "promise", "promet", "promettre"),
-    "habitue": ("habitue", "habitues", "habituee"),
-    "trace": ("trace", "tracee", "traces", "tracer"),
-    "masque": ("masque", "masquee", "masques", "masquer"),
-    "virer": ("virer", "vire", "vires", "virees", "virons", "virez"),
-    "exclusivite": ("exclusivite", "exclusivites"),
-    "indicatif": ("indicatif", "indicatifs"),
-    "bip": ("bip", "biper", "bipe"),
-    "pseudo": ("pseudo", "pseudos"),
-    "photo": ("photo", "photos"),
-    "profil": ("profil", "profils"),
-    "facturation": ("facturation", "facturations"),
-    "reserve": ("reserve", "reserves", "reserver"),
-}
-
-WORD_TOKEN_RE = re.compile(r"[A-Za-zÀ-ÖØ-öø-ÿ0-9_]+", re.UNICODE)
-
-def get_default_keywords() -> List[KeywordInput]:
-    ...
-
-def _token_matches_keyword(norm_token: str, norm_kw: str) -> Optional[str]:
-    """Returns 'EXACT' for direct normalized token match, 'INFLECTION' for safe French plural/conjugation match,"""
-    ...
-
-def scan_keywords_in_segments(
-    transcript: str,
-    segments: Optional[List[TranscriptSegment]] = None,
-    keywords: Optional[List[KeywordInput]] = None,
-) -> List[KeywordMatchOut]:
-    ...
 ```
 
 ### ai-service/app/main.py · signatures only
@@ -782,6 +642,9 @@ public class DashboardAndScanController {
 
     @GetMapping("/overview")
     public Map<String, Object> getOverview() { … }
+
+    @GetMapping("/scans/live")
+    public Map<String, Object> liveScan() { … }
 
     @GetMapping("/scans")
     public List<ScanJob> listScans() { … }
@@ -1378,6 +1241,53 @@ public class AiClientService {
 }
 ```
 
+### backend/src/main/java/com/kyntus/detectaud/service/LiveScanTracker.java · signatures only
+```java
+@Component
+public class LiveScanTracker {
+
+    public static final class FolderProgress {
+        public final String dateFolder;
+        public int found;
+        public int skipped;
+        public int analyzed;
+        public int fraud;
+        public int noSpeech;
+        public int errors;
+        public boolean listed;
+
+        FolderProgress(String dateFolder) { … }
+    }
+
+    public record InFlight(String fileName, String dateFolder, long sizeBytes, Instant startedAt) {}
+
+    public record Done(Long id, String fileName, String dateFolder, String verdict, int riskScore,
+                       Double durationSec, long tookMs, Instant at) {}
+
+    private final Map<String, FolderProgress> folders = new LinkedHashMap<>();
+    private final Map<String, InFlight> inFlight = new ConcurrentHashMap<>();
+    private final Deque<Done> recent = new ArrayDeque<>();
+    private volatile Long jobId;
+    private volatile String currentFolder;
+    private volatile Instant startedAt;
+
+    public synchronized void start(Long jobId) { … }
+
+    public synchronized void listing(String folder) { … }
+
+    public synchronized void listed(String folder, int found) { … }
+
+    public synchronized void skipped(String folder) { … }
+
+    public void begin(String remotePath, String fileName, String folder, long size) { … }
+
+    public synchronized void finish(String remotePath, Long id, String fileName, String folder,
+                                    String verdict, int risk, Double durationSec, boolean fraud) { … }
+
+    public synchronized Map<String, Object> snapshot(boolean running) { … }
+}
+```
+
 ### frontend/README.md
 ````md
 This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
@@ -1508,4 +1418,4 @@ Bibliothèques : `three` + `@react-three/fiber` (fond), `gsap` (entrée et compt
 Toutes les animations respectent `prefers-reduced-motion`.
 ```
 ## Not included
-- omitted (budget): 87 files — see `[omitted]` in Structure
+- omitted (budget): 92 files — see `[omitted]` in Structure

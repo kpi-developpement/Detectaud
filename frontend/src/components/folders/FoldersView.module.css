@@ -1,0 +1,119 @@
+.view {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+}
+
+.summary {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--night-1);
+  box-shadow: var(--shadow-panel);
+  overflow: hidden;
+}
+
+.summary > div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: var(--s-5) var(--s-6);
+  border-right: 1px solid var(--line);
+}
+
+.summary > div:last-child {
+  border-right: none;
+}
+
+.label {
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+}
+
+.value {
+  font-family: var(--font-display);
+  font-size: var(--text-2xl);
+  line-height: 1.1;
+}
+
+.fraudValue {
+  color: var(--fraud);
+}
+
+.tools {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  flex-wrap: wrap;
+}
+
+.search {
+  width: 220px;
+}
+
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.check input {
+  accent-color: var(--gold);
+}
+
+.folder {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  color: var(--ink);
+}
+
+.folder:hover :global(.mono) {
+  color: var(--gold);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.day {
+  font-size: var(--text-xs);
+  color: var(--ink-3);
+}
+
+.fraud,
+.error {
+  min-width: 28px;
+  padding: 2px 8px;
+  border-radius: var(--radius-chip);
+  font-weight: 600;
+  color: var(--fraud);
+  background: var(--fraud-soft);
+}
+
+.error {
+  background: transparent;
+  border: 1px solid var(--fraud-line);
+}
+
+.suspect {
+  color: var(--suspect);
+}
+
+.link {
+  color: var(--gold);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+@media (max-width: 900px) {
+  .summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .summary > div {
+    border-bottom: 1px solid var(--line);
+  }
+}
