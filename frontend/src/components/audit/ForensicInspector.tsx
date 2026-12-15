@@ -35,6 +35,8 @@ const LOW_WORD_P = 0.55;
 const MOMENT_GAP_SEC = 15;
 /** Moments listed before "show more", so the transcript stays close. */
 const MOMENTS_SHOWN = 4;
+/** After a manual scroll in the transcript, auto-follow waits this long. */
+const FOLLOW_PAUSE_MS = 10_000;
 
 interface Evidence {
   t: number;
@@ -133,6 +135,7 @@ export default function ForensicInspector({ recording, loading, onUpdated, onNot
   const [noteOpen, setNoteOpen] = useState(false);
   const [saving, setSaving] = useState<string | null>(null);
   const [time, setTime] = useState(0);
+  const [playing, setPlaying] = useState(false);
   const [reanalyzing, setReanalyzing] = useState(false);
   const [allMoments, setAllMoments] = useState(false);
 
@@ -140,6 +143,7 @@ export default function ForensicInspector({ recording, loading, onUpdated, onNot
     setNote(recording?.reviewerNote || "");
     setNoteOpen(Boolean(recording?.reviewerNote));
     setAllMoments(false);
+    setPlaying(false);
     setTime(0);
   }, [recording?.id, recording?.reviewerNote]);
 
@@ -172,17 +176,22 @@ export default function ForensicInspector({ recording, loading, onUpdated, onNot
   );
   const currentSeg = segments.findIndex((s) => time >= s.start_sec && time < s.end_sec);
 
-  // Keeps the spoken passage visible inside the transcript box (without scrolling the page)
+  // Last time the auditor scrolled the transcript by hand: auto-follow pauses for a while
+  const manualScrollAt = useRef(0);
+
+  // Keeps the spoken passage visible inside the transcript box (without scrolling the page),
+  // only while the audio plays and the auditor is not reading elsewhere
   useEffect(() => {
     const box = transcriptBox.current;
-    if (!box || currentSeg < 0) return;
+    if (!box || currentSeg < 0 || !playing) return;
+    if (Date.now() - manualScrollAt.current < FOLLOW_PAUSE_MS) return;
     const el = box.children[currentSeg] as HTMLElement | undefined;
     if (!el) return;
     const top = el.offsetTop - box.offsetTop;
     if (top < box.scrollTop || top + el.offsetHeight > box.scrollTop + box.clientHeight) {
       box.scrollTo({ top: Math.max(0, top - box.clientHeight / 3), behavior: "smooth" });
     }
-  }, [currentSeg]);
+  }, [currentSeg, playing]);
 
   const submit = async (status: "CONFIRMED_FRAUD" | "FALSE_POSITIVE" | "TRANSCRIPTION_ERROR" | "PENDING") => {
     if (!recording) return;
@@ -288,7 +297,7 @@ export default function ForensicInspector({ recording, loading, onUpdated, onNot
         </header>
 
         <div className={styles.body}>
-          <AudioTimeline ref={player} src={`/api/recordings/${recording.id}/audio`} duration={recording.durationSec} markers={markers} onTime={setTime} />
+          <AudioTimeline ref={player} src={`/api/recordings/${recording.id}/audio`} duration={recording.durationSec} markers={markers} onTime={setTime} onPlayingChange={setPlaying} />
 
           {tone === "error" && (
             <section className={styles.errorBox} role="alert">
@@ -399,14 +408,27 @@ export default function ForensicInspector({ recording, loading, onUpdated, onNot
                 </span>
               </div>
               {segments.length > 0 ? (
-                <ol ref={transcriptBox} className={styles.segments}>
+                <ol
+                  ref={transcriptBox}
+                  className={styles.segments}
+                  onWheel={() => (manualScrollAt.current = Date.now())}
+                  onTouchMove={() => (manualScrollAt.current = Date.now())}
+                  onKeyDown={() => (manualScrollAt.current = Date.now())}
+                  onPointerDown={(e) => {
+                    // dragging the scrollbar
+                    if (e.target === e.currentTarget) manualScrollAt.current = Date.now();
+                  }}
+                >
                   {segments.map((seg, i) => (
                     <li key={i}>
                       <button
                         id={`transcript-seg-${i}`}
                         type="button"
                         className={`${styles.segment} ${i === currentSeg ? styles.current : ""}`}
-                        onClick={() => player.current?.seek(seg.start_sec)}
+                        onClick={() => {
+                          manualScrollAt.current = 0; // clicking a passage resumes following
+                          player.current?.seek(seg.start_sec);
+                        }}
                       >
                         <span className={`${styles.segTime} mono`}>{formatTime(seg.start_sec)}</span>
                         <span className={styles.segText}>

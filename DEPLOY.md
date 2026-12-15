@@ -51,6 +51,26 @@ docker compose up -d --build
 | `AUDIO_CACHE_CLEAN_DAYS` | `7` | Copies locales des appels sans anomalie purgées après N jours (re-téléchargées du NAS à l'écoute) |
 | `AUDIO_CACHE_ALERT_DAYS` | `0` | Alertes / appels qualifiés : 0 = gardés |
 | `AUDIO_CACHE_MAX_GB` | `0` | Plafond du cache (0 = sans plafond) |
+| `WHISPER_TEMPERATURES` | `0,0.2,0.4` | Replis si transcription douteuse ; `0` = le plus rapide |
+| `WHISPER_REFINE_MODEL` | vide | Cascade : modèle précis (ex. `small`, `large-v3-turbo`) relancé **seulement** sur les appels signalés |
+| `WHISPER_REFINE_BEAM` / `WHISPER_REFINE_WORKERS` | `5` / `1` | Précision et parallélisme de la 2e passe |
+| `REFINE_BELOW_CONFIDENCE` | `0` | 2e passe aussi si la confiance moyenne est sous ce seuil |
+| `AI_SERVICE_URLS` | vide | Serveurs IA en plus (virgules) : répartition au moins chargé + bascule si l'un tombe |
+| `STORAGE_KEEP_WORDS_FOR_CLEAN` | `false` | Détail mot par mot gardé seulement pour les appels à risque |
+
+### Débit : préréglage CPU recommandé
+
+```
+WHISPER_MODEL_SIZE=base
+WHISPER_BEAM_SIZE=1
+WHISPER_TEMPERATURES=0
+WHISPER_REFINE_MODEL=small
+WHISPER_NUM_WORKERS=<nproc / 2>
+SCAN_PARALLELISM=<total des workers IA, tous serveurs confondus>
+```
+
+Ajouter un serveur IA : sur une autre machine, mettre `AI_SERVICE_BIND=0.0.0.0` dans son `.env` puis `docker compose up -d --build ai-service`
+(port 8010 ouvert au serveur principal), puis `AI_SERVICE_URLS=http://<ip>:8010` ici.
 
 Après une mise à jour du moteur, lancez **Mots-clés → Ré-évaluer l'historique** : les anciens appels
 sont re-scorés en arrière-plan (sans re-transcription). « Ré-analyser » sur un appel re-transcrit l'audio

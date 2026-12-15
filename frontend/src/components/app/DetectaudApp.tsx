@@ -115,7 +115,10 @@ export default function DetectaudApp() {
         setTotal(pageData.total);
         loadedCount.current = pageData.items.length;
         setFolderStats(stats);
-        setSelectedId((prev) => (prev && pageData.items.some((r) => r.id === prev) ? prev : pageData.items[0]?.id ?? null));
+        // A live refresh never changes the open call (it may just have moved down the list)
+        setSelectedId((prev) =>
+          prev && (keepLoaded || pageData.items.some((r) => r.id === prev)) ? prev : pageData.items[0]?.id ?? null
+        );
       } catch {
         // backend may still be starting
       }

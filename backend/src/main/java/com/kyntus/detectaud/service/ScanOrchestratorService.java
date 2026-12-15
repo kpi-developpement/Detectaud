@@ -61,6 +61,9 @@ public class ScanOrchestratorService {
     @Value("${detectaud.scan.min-audio-bytes:3000}")
     private long minAudioBytes;
 
+    @Value("${detectaud.storage.keep-words-for-clean:false}")
+    private boolean keepWordsForClean;
+
     @Value("${detectaud.audio-cache-dir:./data/audio-cache}")
     private String audioCacheDir;
 
@@ -495,11 +498,33 @@ public class ScanOrchestratorService {
         return new LinkedHashMap<>(reEvalState);
     }
 
+    /**
+     * Word-level details (timestamps + probabilities) are ~5x the size of the text. They are kept
+     * for calls an auditor will open (alerts, to review); clean calls keep their segments only.
+     */
+    private JsonNode compactSegments(JsonNode segments, String verdict) {
+        if (keepWordsForClean || !segments.isArray()
+                || !("CLEAN".equals(verdict) || "NO_SPEECH".equals(verdict))) {
+            return segments;
+        }
+        com.fasterxml.jackson.databind.node.ArrayNode out = objectMapper.createArrayNode();
+        for (JsonNode seg : segments) {
+            if (seg.isObject()) {
+                com.fasterxml.jackson.databind.node.ObjectNode copy = ((com.fasterxml.jackson.databind.node.ObjectNode) seg).deepCopy();
+                copy.remove("words");
+                out.add(copy);
+            } else {
+                out.add(seg);
+            }
+        }
+        return out;
+    }
+
     private void populateRecordingFromAiJson(AudioRecording rec, JsonNode ai) throws Exception {
         rec.setTranscript(ai.path("transcript").asText(""));
         rec.setDurationSec(ai.path("duration_sec").asDouble(0.0));
-        rec.setSegmentsJson(objectMapper.writeValueAsString(ai.path("segments")));
         rec.setVerdict(ai.path("verdict").asText("CLEAN"));
+        rec.setSegmentsJson(objectMapper.writeValueAsString(compactSegments(ai.path("segments"), rec.getVerdict())));
         rec.setFraudDetected(ai.path("fraud_detected").asBoolean(false));
         rec.setRiskScore(ai.path("risk_score").asInt(0));
         rec.setSemanticScore(ai.path("semantic_score").asInt(0));

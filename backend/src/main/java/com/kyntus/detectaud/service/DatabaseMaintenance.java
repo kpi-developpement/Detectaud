@@ -30,7 +30,11 @@ public class DatabaseMaintenance {
             // Default list order (risk first) and per-day listing
             "CREATE INDEX IF NOT EXISTS idx_rec_risk_order ON audio_recordings (fraud_detected DESC, risk_score DESC, analyzed_at DESC)",
             "CREATE INDEX IF NOT EXISTS idx_rec_folder_verdict ON audio_recordings (date_folder, verdict)",
-            "CREATE INDEX IF NOT EXISTS idx_rec_cached ON audio_recordings (analyzed_at) WHERE local_cache_path IS NOT NULL"
+            "CREATE INDEX IF NOT EXISTS idx_rec_cached ON audio_recordings (analyzed_at) WHERE local_cache_path IS NOT NULL",
+            // Big text columns: lz4 compresses faster and tighter than the default (new rows; PostgreSQL 14+)
+            "ALTER TABLE audio_recordings ALTER COLUMN transcript SET COMPRESSION lz4",
+            "ALTER TABLE audio_recordings ALTER COLUMN segments_json SET COMPRESSION lz4",
+            "ALTER TABLE audio_recordings ALTER COLUMN matches_json SET COMPRESSION lz4"
     );
 
     private final JdbcTemplate jdbc;

@@ -20,6 +20,7 @@ interface Props {
   duration: number | null;
   markers: TimelineMarker[];
   onTime: (sec: number) => void;
+  onPlayingChange?: (playing: boolean) => void;
 }
 
 interface Cluster {
@@ -51,7 +52,7 @@ function clusterMarkers(markers: TimelineMarker[], total: number, minPct = 3): C
  * uncertain: hollow). Nearby detections are grouped into one marker with a count.
  */
 const AudioTimeline = forwardRef<AudioTimelineHandle, Props>(function AudioTimeline(
-  { src, duration, markers, onTime },
+  { src, duration, markers, onTime, onPlayingChange },
   ref
 ) {
   const audio = useRef<HTMLAudioElement>(null);
@@ -91,8 +92,14 @@ const AudioTimeline = forwardRef<AudioTimelineHandle, Props>(function AudioTimel
         ref={audio}
         src={src}
         preload="metadata"
-        onPlay={() => setPlaying(true)}
-        onPause={() => setPlaying(false)}
+        onPlay={() => {
+          setPlaying(true);
+          onPlayingChange?.(true);
+        }}
+        onPause={() => {
+          setPlaying(false);
+          onPlayingChange?.(false);
+        }}
         onLoadedMetadata={(e) => isFinite(e.currentTarget.duration) && setTotal(e.currentTarget.duration)}
         onTimeUpdate={(e) => {
           setTime(e.currentTarget.currentTime);

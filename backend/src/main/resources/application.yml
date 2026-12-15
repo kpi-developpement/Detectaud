@@ -31,6 +31,8 @@ spring:
 
 detectaud:
   ai-service-url: ${AI_SERVICE_URL:http://localhost:8000}
+  # Serveurs IA supplémentaires (séparés par des virgules) : chaque audio va au moins chargé
+  ai-service-urls: ${AI_SERVICE_URLS:}
   audio-cache-dir: ${AUDIO_CACHE_DIR:./data/audio-cache}
   scan:
     parallelism: ${SCAN_PARALLELISM:3}
@@ -40,6 +42,9 @@ detectaud:
     connect-timeout-sec: ${AI_CONNECT_TIMEOUT_SEC:5}
     # Upper bound for one transcription (a corrupted file can never block a worker)
     read-timeout-sec: ${AI_READ_TIMEOUT_SEC:900}
+  storage:
+    # false = les appels sans anomalie ne gardent pas le détail mot par mot (base ~5x plus légère)
+    keep-words-for-clean: ${STORAGE_KEEP_WORDS_FOR_CLEAN:false}
   cache:
     # Local audio copies; the NAS stays the source of truth (re-downloaded on demand)
     clean-days: ${AUDIO_CACHE_CLEAN_DAYS:7}
