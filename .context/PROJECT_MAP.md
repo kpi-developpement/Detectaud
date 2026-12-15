@@ -1,11 +1,11 @@
 # Project: Detectaud
-_llm_extractor v3.0 · 2026-12-15 13:01 · 28 files · ~12,329 tokens_
+_llm_extractor v3.0 · 2026-12-15 13:30 · 29 files · ~12,639 tokens_
 
 > **How to read:** comments and import/using/package lines are stripped; files marked `[sig]` show signatures only: `{ … }` / `...` = body omitted; `[omitted]` = exists in the project but left out (token budget); `***` = redacted secret.
 
 ## Overview
 **Stack:** FastAPI, Python, Next.js 16, React 19, Three.js, R3F, TypeScript, Framer Motion, GSAP
-**Files:** tsx 34, css 29, java 22, py 13, ts 8, md 6, yaml 3, dockerfile 3, text 2, xml 2, json 2, bash 1, js 1
+**Files:** tsx 34, css 29, java 23, py 13, ts 8, md 6, yaml 3, dockerfile 3, text 2, xml 2, json 2, bash 1, js 1
 **Manifests:**
 - `ai-service/requirements.txt` — deps: fastapi, uvicorn, python-multipart, python-dotenv, pydantic, numpy, av, imageio-ffmpeg, ctranslate2, faster-whisper, httpx
 - `frontend/package.json` — scripts: dev=`next dev` | build=`next build` | start=`next start` | lint=`eslint` · deps: @react-three/fiber@9.8.2, framer-motion@15.0.2, geist@1.10.0, gsap@3.15.1, next@16.5.1, react@19.3.1, react-dom@19.3.1, three@0.187.0 · devDeps: @types/node, @types/react, @types/react-dom, @types/three, eslint, eslint-config-next, typescript
@@ -13,7 +13,7 @@ _llm_extractor v3.0 · 2026-12-15 13:01 · 28 files · ~12,329 tokens_
 ### API endpoints
 - **DashboardAndScanController**: GET /api/overview (getOverview) · GET /api/scans/live (liveScan) · POST /api/scans/cancel (cancelScan) · POST /api/cache/purge (purgeCache) · GET /api/scans (listScans) · POST /api/scans/trigger (triggerScan) · GET /api/nas/settings (getNasSettings) · PUT /api/nas/settings (updateNasSettings) · POST /api/nas/test (testNasConnection) · GET /api/nas/folders (listNasFolders) · GET /api/ai/status (getAiStatus)
 - **KeywordController**: GET /api/keywords (listAll) · POST /api/keywords (createKeyword) · POST /api/keywords/bulk (bulkAddKeywords) · PATCH /api/keywords/{id} (updateKeyword) · DELETE /api/keywords/{id} (deleteKeyword)
-- **RecordingsController**: GET /api/recordings (listRecordings) · GET /api/recordings/folder-stats (folderStats) · POST /api/recordings/{id}/reanalyze (reanalyze) · GET /api/recordings/{id} (getRecording) · GET /api/recordings/{id}/audio (streamAudio) · PATCH /api/recordings/{id}/review (reviewRecording) · POST /api/recordings/upload (uploadAndAnalyze) · POST /api/recordings/re-evaluate (reEvaluateTranscripts) · GET /api/recordings/re-evaluate/status (reEvaluationStatus) · GET /api/dataset/export.jsonl (exportAnnotatedDatasetJsonl)
+- **RecordingsController**: GET /api/recordings (listRecordings) · GET /api/recordings/folder-stats (folderStats) · POST /api/recordings/{id}/reanalyze (reanalyze) · GET /api/recordings/{id} (getRecording) · GET /api/recordings/{id}/audio (streamAudio) · PATCH /api/recordings/{id}/review (reviewRecording) · POST /api/recordings/upload (uploadAndAnalyze) · POST /api/recordings/clear (clearRecordings) · POST /api/recordings/re-evaluate (reEvaluateTranscripts) · GET /api/recordings/re-evaluate/status (reEvaluationStatus) · GET /api/dataset/export.jsonl (exportAnnotatedDatasetJsonl)
 - **ai-service/app/main.py**: GET /health · GET /models/status · POST /analyze-text · POST /analyze-audio
 
 ### Front routes
@@ -62,6 +62,7 @@ Detectaud/
           AudioCacheService.java [sig]
           DatabaseMaintenance.java [sig]
           LiveScanTracker.java [sig]
+          RecordingCleanupService.java [sig]
           RecordingEnricher.java [sig]
           RecordingQueryService.java [sig]
           ScanOrchestratorService.java [omitted]
@@ -621,13 +622,15 @@ public class RecordingsController {
     private final ObjectMapper objectMapper;
     private final RecordingQueryService queries;
     private final AudioCacheService audioCache;
+    private final RecordingCleanupService cleanup;
 
     public RecordingsController(
             AudioRecordingRepository recordingRepo,
             ScanOrchestratorService scanOrchestrator,
             ObjectMapper objectMapper,
             RecordingQueryService queries,
-            AudioCacheService audioCache
+            AudioCacheService audioCache,
+            RecordingCleanupService cleanup
     ) { … }
 
     @GetMapping("/recordings")
@@ -664,6 +667,9 @@ public class RecordingsController {
             @RequestParam("file") MultipartFile file,
             @RequestParam(value = "dateFolder", required = false) String dateFolder
     ) { … }
+
+    @PostMapping("/recordings/clear")
+    public ResponseEntity<?> clearRecordings(@RequestBody Map<String, Object> body) { … }
 
     @PostMapping("/recordings/re-evaluate")
     public ResponseEntity<?> reEvaluateTranscripts() { … }
@@ -1071,6 +1077,26 @@ public class LiveScanTracker {
                                     String verdict, int risk, Double durationSec, boolean fraud) { … }
 
     public synchronized Map<String, Object> snapshot(boolean running) { … }
+}
+```
+
+### backend/src/main/java/com/kyntus/detectaud/service/RecordingCleanupService.java · signatures only
+```java
+@Service
+public class RecordingCleanupService {
+
+    private static final Logger log = LoggerFactory.getLogger(RecordingCleanupService.class);
+
+    private final NamedParameterJdbcTemplate jdbc;
+    private final ScanOrchestratorService orchestrator;
+    private final Path cacheRoot;
+
+    public RecordingCleanupService(NamedParameterJdbcTemplate jdbc,
+                                   ScanOrchestratorService orchestrator,
+                                   @Value("${detectaud.audio-cache-dir:./data/audio-cache}") String cacheDir) { … }
+
+    @Transactional
+    public Map<String, Object> clear(List<String> folders, boolean keepQualified) { … }
 }
 ```
 
