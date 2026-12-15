@@ -224,6 +224,9 @@ class LocalWhisperTranscriber:
             vad_parameters={"min_silence_duration_ms": 350},
             condition_on_previous_text=False,
         )
+        if settings.WHISPER_HOTWORDS.strip():
+            # Biases Whisper towards company/product names it would otherwise misspell (Kyntus -> "Quintos")
+            common["hotwords"] = settings.WHISPER_HOTWORDS.strip()
         try:
             if self._batched is not None:
                 segments_gen, info = self._batched.transcribe(audio, batch_size=settings.WHISPER_BATCH_SIZE, **common)

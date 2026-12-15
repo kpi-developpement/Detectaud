@@ -89,6 +89,12 @@ public class DashboardAndScanController {
         return res;
     }
 
+    /** What the running scan is doing right now (files in progress, per-folder progress, latest results). */
+    @GetMapping("/scans/live")
+    public Map<String, Object> liveScan() {
+        return scanOrchestrator.liveStatus();
+    }
+
     @GetMapping("/scans")
     public List<ScanJob> listScans() {
         return scanJobRepo.findTop20ByOrderByStartedAtDesc();

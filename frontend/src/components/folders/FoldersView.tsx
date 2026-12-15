@@ -8,6 +8,7 @@ import DataTable, { type Column } from "../table/DataTable";
 import Button from "../ui/Button";
 import { TextInput } from "../ui/Field";
 import { Panel, PanelHeader } from "../ui/Panel";
+import LiveScanPanel from "./LiveScanPanel";
 import styles from "./FoldersView.module.css";
 
 interface Props {
@@ -15,6 +16,8 @@ interface Props {
   /** Opens the Surveillance tab filtered on that folder. */
   onOpen: (folder: string, verdict?: string) => void;
   onGoToNas: () => void;
+  scanRunning: boolean;
+  onOpenRecording: (folder: string, id: number) => void;
 }
 
 const when = new Intl.DateTimeFormat("fr-FR", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
@@ -26,7 +29,7 @@ function hours(sec: number): string {
 }
 
 /** Every NAS folder that already has analyzed calls, with counts and a direct link to its calls. */
-export default function FoldersView({ stats, onOpen, onGoToNas }: Props) {
+export default function FoldersView({ stats, onOpen, onGoToNas, scanRunning, onOpenRecording }: Props) {
   const [query, setQuery] = useState("");
   const [onlyAlerts, setOnlyAlerts] = useState(false);
 
@@ -129,6 +132,7 @@ export default function FoldersView({ stats, onOpen, onGoToNas }: Props) {
 
   return (
     <div className={styles.view}>
+      <LiveScanPanel scanRunning={scanRunning} onOpenRecording={onOpenRecording} />
       <section className={styles.summary} aria-label="Résumé" data-reveal>
         <div>
           <span className={styles.label}>Dossiers analysés</span>

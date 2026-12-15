@@ -128,3 +128,33 @@ export interface FolderStat {
 }
 
 export type RecordingSort = "risk" | "recent" | "oldest" | "duration";
+
+export interface LiveFolderProgress {
+  dateFolder: string;
+  found: number;
+  skipped: number;
+  analyzed: number;
+  fraud: number;
+  noSpeech: number;
+  errors: number;
+  listed: boolean;
+}
+
+export interface LiveScan {
+  running: boolean;
+  jobId: number | null;
+  startedAt: string | null;
+  currentFolder: string | null;
+  inFlight: { fileName: string; dateFolder: string; sizeBytes: number; startedAt: string }[];
+  folders: LiveFolderProgress[];
+  recent: {
+    id: number | null;
+    fileName: string;
+    dateFolder: string;
+    verdict: string;
+    riskScore: number;
+    durationSec: number | null;
+    tookMs: number;
+    at: string;
+  }[];
+}

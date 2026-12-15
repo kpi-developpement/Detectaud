@@ -158,7 +158,7 @@ export default function DetectaudApp() {
 
   const tabs: TabDef[] = [
     { id: "audit", label: "Surveillance", count: overview?.fraudAlertsTotal ?? 0, alert: true },
-    { id: "folders", label: "Dossiers analysés", count: folderStats.length },
+    { id: "folders", label: scanning ? "Suivi · en direct" : "Dossiers analysés", count: folderStats.length },
     { id: "nas", label: "NAS et scans" },
     { id: "keywords", label: "Mots-clés", count: keywords.length },
     { id: "settings", label: "IA et paramètres" },
@@ -222,7 +222,16 @@ export default function DetectaudApp() {
                 scanRunning={scanning}
               />
             )}
-            {tab === "folders" && <FoldersView stats={folderStats} onOpen={openDay} onGoToNas={() => setTab("nas")} />}
+            {tab === "folders" && <FoldersView
+                stats={folderStats}
+                onOpen={openDay}
+                onGoToNas={() => setTab("nas")}
+                scanRunning={scanning}
+                onOpenRecording={(folder, id) => {
+                  openDay(folder);
+                  setSelectedId(id);
+                }}
+              />}
             {tab === "nas" && (
               <NasView
                 uncPath={overview?.nasUncPath || DEFAULT_UNC}

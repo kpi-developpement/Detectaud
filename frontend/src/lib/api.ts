@@ -1,6 +1,7 @@
 import {
   AudioRecording,
   FolderStat,
+  LiveScan,
   RecordingSort,
   KeywordRule,
   NasSettings,
@@ -49,6 +50,11 @@ export async function fetchRecordings(params: {
 export async function fetchFolderStats(): Promise<FolderStat[]> {
   const res = await fetch("/api/recordings/folder-stats", { cache: "no-store" });
   return handleJson<FolderStat[]>(res);
+}
+
+export async function fetchLiveScan(): Promise<LiveScan> {
+  const res = await fetch("/api/scans/live", { cache: "no-store" });
+  return handleJson<LiveScan>(res);
 }
 
 export async function reanalyzeRecording(id: number): Promise<AudioRecording> {
