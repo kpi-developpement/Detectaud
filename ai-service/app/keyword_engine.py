@@ -161,6 +161,12 @@ KEYWORD_TIERS: Dict[str, str] = {
 }
 TIER_POINTS = {"STRONG": 70.0, "MEDIUM": 45.0, "AMBIGUOUS": 22.0}
 
+# Collusion cues: when one is near, technical vocabulary around no longer excuses an ambiguous word
+COLLUSION_RE = re.compile(
+    r"\bentre nous\b|\bpersonne (ne )?(le )?saura|\ben liquide\b|\ben cash\b|\ben especes?\b|"
+    r"\bmain a la main\b|\bsans facture\b|\bau noir\b|\bdiscretement\b|\bpas de trace\b"
+)
+
 # Field-operations vocabulary: an ambiguous word surrounded by it is almost always legitimate
 TECH_CONTEXT_RE = re.compile(
     r"\b(box|freebox|livebox|bbox|fibre|optique|pto|prise|boitier|onu|routeur|modem|debit|cable|cables|"
@@ -342,7 +348,7 @@ def assess_occurrence(norm_kw: str, tier: str, window: str, prob: Optional[float
     for rx in BENIGN_PATTERNS.get(norm_kw, []):
         if rx.search(window):
             return "BENIGN_CONTEXT", 0.1, "tournure courante, sans rapport avec une fraude"
-    if tier == "AMBIGUOUS" and TECH_CONTEXT_RE.search(window):
+    if tier == "AMBIGUOUS" and TECH_CONTEXT_RE.search(window) and not COLLUSION_RE.search(window):
         return "BENIGN_CONTEXT", 0.15, "terme métier employé dans un échange technique"
     if prob is not None:
         if prob < settings_low():

@@ -143,6 +143,11 @@
   gap: var(--s-5);
 }
 
+/* Sections keep their natural height: the body scrolls instead of squeezing them */
+.body > * {
+  flex-shrink: 0;
+}
+
 .errorBox,
 .silentBox {
   padding: var(--s-4) var(--s-5);
@@ -382,7 +387,8 @@
 .segments {
   list-style: none;
   position: relative;
-  max-height: min(46vh, 480px);
+  min-height: 220px;
+  max-height: min(55vh, 560px);
   overflow-y: auto;
   border-radius: 14px;
   border: 1px solid var(--line);
@@ -521,4 +527,12 @@
   .reviewActions > * {
     flex: 1;
   }
+}
+
+.more {
+  margin-top: var(--s-2);
+  font-size: var(--text-sm);
+  color: var(--gold);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }

@@ -96,3 +96,18 @@ def test_coded_pattern_without_keyword_is_suspect():
 def test_clean_call():
     m, r = analyze(seg(0, "bonjour je vous appelle pour le rendez-vous de raccordement fibre de demain"))
     assert m == [] and r["verdict"] == "CLEAN" and r["risk_score"] == 0
+
+
+def test_collusion_cue_overrides_technical_context():
+    from app.keyword_engine import scan_keywords_in_segments
+    from app.schemas import TranscriptSegment
+
+    text = "le technicien pour la fibre on peut s arranger en cash entre nous personne ne saura"
+    seg = TranscriptSegment(start_sec=0, end_sec=8, text=text)
+    m = [x for x in scan_keywords_in_segments(text, [seg]) if x.keyword.lower().startswith("arrang")]
+    assert m and m[0].assessment == "SUSPECT"
+
+    text2 = "le technicien passe demain pour la fibre si ca vous arrange"
+    seg2 = TranscriptSegment(start_sec=0, end_sec=8, text=text2)
+    m2 = [x for x in scan_keywords_in_segments(text2, [seg2]) if x.keyword.lower().startswith("arrang")]
+    assert m2 and m2[0].assessment == "BENIGN_CONTEXT"

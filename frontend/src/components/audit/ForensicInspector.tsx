@@ -33,6 +33,8 @@ interface Props {
 const LOW_WORD_P = 0.55;
 /** Detections closer than this are one suspicious moment. */
 const MOMENT_GAP_SEC = 15;
+/** Moments listed before "show more", so the transcript stays close. */
+const MOMENTS_SHOWN = 4;
 
 interface Evidence {
   t: number;
@@ -132,10 +134,12 @@ export default function ForensicInspector({ recording, loading, onUpdated, onNot
   const [saving, setSaving] = useState<string | null>(null);
   const [time, setTime] = useState(0);
   const [reanalyzing, setReanalyzing] = useState(false);
+  const [allMoments, setAllMoments] = useState(false);
 
   useEffect(() => {
     setNote(recording?.reviewerNote || "");
     setNoteOpen(Boolean(recording?.reviewerNote));
+    setAllMoments(false);
     setTime(0);
   }, [recording?.id, recording?.reviewerNote]);
 
@@ -322,7 +326,7 @@ export default function ForensicInspector({ recording, loading, onUpdated, onNot
                 </span>
               </div>
               <ol className={styles.moments}>
-                {moments.map((mo, i) => (
+                {(allMoments ? moments : moments.slice(0, MOMENTS_SHOWN)).map((mo, i) => (
                   <li key={i}>
                     <button type="button" className={styles.moment} onClick={() => player.current?.seek(Math.max(0, mo.start - 2))}>
                       <span className={`${styles.momentTime} mono`}>{formatTime(mo.start)}</span>
@@ -355,6 +359,11 @@ export default function ForensicInspector({ recording, loading, onUpdated, onNot
                   </li>
                 ))}
               </ol>
+              {moments.length > MOMENTS_SHOWN && (
+                <button type="button" className={styles.more} onClick={() => setAllMoments((v) => !v)} aria-expanded={allMoments}>
+                  {allMoments ? "Afficher moins" : `Voir les ${moments.length - MOMENTS_SHOWN} autres passages`}
+                </button>
+              )}
             </section>
           )}
 
