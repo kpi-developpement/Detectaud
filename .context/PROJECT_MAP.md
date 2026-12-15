@@ -1,11 +1,11 @@
 # Project: Detectaud
-_llm_extractor v3.0 · 2026-12-15 13:30 · 29 files · ~12,639 tokens_
+_llm_extractor v3.0 · 2026-12-15 14:09 · 29 files · ~13,088 tokens_
 
 > **How to read:** comments and import/using/package lines are stripped; files marked `[sig]` show signatures only: `{ … }` / `...` = body omitted; `[omitted]` = exists in the project but left out (token budget); `***` = redacted secret.
 
 ## Overview
 **Stack:** FastAPI, Python, Next.js 16, React 19, Three.js, R3F, TypeScript, Framer Motion, GSAP
-**Files:** tsx 34, css 29, java 23, py 13, ts 8, md 6, yaml 3, dockerfile 3, text 2, xml 2, json 2, bash 1, js 1
+**Files:** tsx 34, css 29, java 23, py 14, ts 8, md 6, yaml 3, dockerfile 3, text 2, xml 2, json 2, bash 1, js 1
 **Manifests:**
 - `ai-service/requirements.txt` — deps: fastapi, uvicorn, python-multipart, python-dotenv, pydantic, numpy, av, imageio-ffmpeg, ctranslate2, faster-whisper, httpx
 - `frontend/package.json` — scripts: dev=`next dev` | build=`next build` | start=`next start` | lint=`eslint` · deps: @react-three/fiber@9.8.2, framer-motion@15.0.2, geist@1.10.0, gsap@3.15.1, next@16.5.1, react@19.3.1, react-dom@19.3.1, three@0.187.0 · devDeps: @types/node, @types/react, @types/react-dom, @types/three, eslint, eslint-config-next, typescript
@@ -37,7 +37,7 @@ Detectaud/
       keyword_engine.py [omitted]
       semantic_fraud.py [omitted]
       transcriber.py [omitted]
-    tests/ (3 files omitted)
+    tests/ (4 files omitted)
     training/
       train_camembert_fraud.py [sig]
     Dockerfile
@@ -303,6 +303,13 @@ class Settings:
     RISK_ALERT_THRESHOLD: int = int(os.getenv("RISK_ALERT_THRESHOLD", "70"))
     RISK_REVIEW_THRESHOLD: int = int(os.getenv("RISK_REVIEW_THRESHOLD", "40"))
     MOMENT_GAP_SEC: float = float(os.getenv("MOMENT_GAP_SEC", "15"))
+    WHISPER_TEMPERATURES: str = os.getenv("WHISPER_TEMPERATURES", "0,0.2,0.4")
+
+    WHISPER_REFINE_MODEL: str = os.getenv("WHISPER_REFINE_MODEL", "").strip()
+    WHISPER_REFINE_BEAM: int = max(1, int(os.getenv("WHISPER_REFINE_BEAM", "5")))
+    REFINE_BELOW_CONFIDENCE: float = float(os.getenv("REFINE_BELOW_CONFIDENCE", "0"))
+    WHISPER_REFINE_WORKERS: int = max(1, int(os.getenv("WHISPER_REFINE_WORKERS", "1")))
+
     WHISPER_BATCH_SIZE: int = int(os.getenv("WHISPER_BATCH_SIZE", "8"))
 
     CUSTOM_CAMEMBERT_MODEL_DIR: str = _resolve_dir(
@@ -332,7 +339,7 @@ from .config import settings
 from .keyword_engine import get_default_keywords, scan_keywords_in_segments
 from .schemas import AnalyzeTextRequest, FraudAnalysisResponse, KeywordInput
 from .semantic_fraud import analyze_fraud_semantics, camembert_classifier
-from .transcriber import transcriber
+from .transcriber import TranscriptionResult, prepare_audio, refiner, transcriber
 
 logging.basicConfig(
     level=logging.INFO,
@@ -370,6 +377,11 @@ def analyze_text(req: AnalyzeTextRequest) -> FraudAnalysisResponse:
     ...
 
 _whisper_slots = asyncio.Semaphore(settings.WHISPER_NUM_WORKERS)
+_refine_slots = asyncio.Semaphore(settings.WHISPER_REFINE_WORKERS)
+
+def _needs_refine(verdict: str, confidence) -> bool:
+    """Cascade: the accurate model re-listens to flagged calls (and, optionally, unsure clean ones)."""
+    ...
 
 @app.post("/analyze-audio", response_model=FraudAnalysisResponse)
 async def analyze_audio(
@@ -951,6 +963,12 @@ public class AiClientService {
     @Value("${detectaud.ai-service-url:http://localhost:8000}")
     private String aiServiceUrl;
 
+    @Value("${detectaud.ai-service-urls:}")
+    private String extraAiServiceUrls;
+
+    private volatile List<String> endpoints;
+    private final Map<String, java.util.concurrent.atomic.AtomicInteger> inFlight = new java.util.concurrent.ConcurrentHashMap<>();
+
     private final RestTemplate quickTemplate;
 
     private volatile List<Map<String, Object>> cachedKeywords;
@@ -967,7 +985,17 @@ public class AiClientService {
 
     public void invalidateKeywords() { … }
 
+    public List<String> transcriptionEndpoints() { … }
+
+    private List<String> endpointsByLoad() { … }
+
     public JsonNode analyzeAudioFile(Path audioFilePath) throws Exception { … }
+
+    static class AiUnreachableException extends IllegalStateException {
+        AiUnreachableException(String msg, Throwable cause) { … }
+    }
+
+    private JsonNode analyzeAudioFileOn(String base, Path audioFilePath) throws Exception { … }
 
     public JsonNode reAnalyzeTranscript(String transcript, String segmentsJson) throws Exception { … }
 
@@ -1017,7 +1045,10 @@ public class DatabaseMaintenance {
             "CREATE INDEX IF NOT EXISTS idx_rec_fts ON audio_recordings USING gin (to_tsvector('french', coalesce(transcript, '')))",
             "CREATE INDEX IF NOT EXISTS idx_rec_risk_order ON audio_recordings (fraud_detected DESC, risk_score DESC, analyzed_at DESC)",
             "CREATE INDEX IF NOT EXISTS idx_rec_folder_verdict ON audio_recordings (date_folder, verdict)",
-            "CREATE INDEX IF NOT EXISTS idx_rec_cached ON audio_recordings (analyzed_at) WHERE local_cache_path IS NOT NULL"
+            "CREATE INDEX IF NOT EXISTS idx_rec_cached ON audio_recordings (analyzed_at) WHERE local_cache_path IS NOT NULL",
+            "ALTER TABLE audio_recordings ALTER COLUMN transcript SET COMPRESSION lz4",
+            "ALTER TABLE audio_recordings ALTER COLUMN segments_json SET COMPRESSION lz4",
+            "ALTER TABLE audio_recordings ALTER COLUMN matches_json SET COMPRESSION lz4"
     );
 
     private final JdbcTemplate jdbc;
@@ -1289,4 +1320,4 @@ Bibliothèques : `three` + `@react-three/fiber` (fond), `gsap` (entrée et compt
 Toutes les animations respectent `prefers-reduced-motion`.
 ```
 ## Not included
-- omitted (budget): 98 files — see `[omitted]` in Structure
+- omitted (budget): 99 files — see `[omitted]` in Structure
