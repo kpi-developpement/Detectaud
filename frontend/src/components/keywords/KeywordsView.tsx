@@ -1,8 +1,9 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { KeywordRule } from "@/lib/types";
-import { addKeyword, bulkAddKeywords, deleteKeyword, reEvaluateHistory, toggleKeyword } from "@/lib/api";
+import { addKeyword, bulkAddKeywords, deleteKeyword, fetchReEvaluationStatus, reEvaluateHistory, toggleKeyword } from "@/lib/api";
+import type { ReEvaluationStatus } from "@/lib/types";
 import Button from "../ui/Button";
 import { Field, Select, TextArea, TextInput } from "../ui/Field";
 import { Panel, PanelBody, PanelHeader } from "../ui/Panel";
@@ -23,6 +24,35 @@ export default function KeywordsView({ keywords, onRefresh, onNotify }: Props) {
   const [target, setTarget] = useState<ListName>("LISTE_1");
   const [bulk, setBulk] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
+  const [reeval, setReeval] = useState<ReEvaluationStatus | null>(null);
+
+  // Background re-scoring: poll its progress while it runs (also picks up one started elsewhere)
+  useEffect(() => {
+    let alive = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const tick = async () => {
+      try {
+        const st = await fetchReEvaluationStatus();
+        if (!alive) return;
+        setReeval((prev) => {
+          if (prev?.running && !st.running) {
+            onNotify(`Ré-évaluation terminée : ${st.done ?? 0} appel(s) re-scoré(s)${st.failed ? `, ${st.failed} en échec` : ""}.`);
+            onRefresh();
+          }
+          return st;
+        });
+        if (st.running) timer = setTimeout(tick, 1500);
+      } catch {
+        // status unavailable: stop polling
+      }
+    };
+    if (reeval?.running || reeval === null) tick();
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reeval?.running]);
 
   const lists = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -75,9 +105,9 @@ export default function KeywordsView({ keywords, onRefresh, onNotify }: Props) {
     wrap(
       "reeval",
       async () => {
-        const res = await reEvaluateHistory();
-        await onRefresh();
-        onNotify(res.message);
+        const st = await reEvaluateHistory();
+        setReeval(st);
+        onNotify(`Ré-évaluation lancée sur ${(st.total ?? 0).toLocaleString("fr-FR")} appel(s), en arrière-plan.`);
       },
       "La ré-évaluation n'a pas abouti."
     );
@@ -119,10 +149,25 @@ export default function KeywordsView({ keywords, onRefresh, onNotify }: Props) {
             <h3>Appliquer aux anciens appels</h3>
             <p>Relit toutes les transcriptions déjà en base avec le dictionnaire actuel, sans re-transcrire l&apos;audio.</p>
             <div>
-              <Button id="btn-reevaluate-history" variant="primary" size="sm" loading={busy === "reeval"} onClick={reEvaluate}>
-                Ré-évaluer l&apos;historique
+              <Button
+                id="btn-reevaluate-history"
+                variant="primary"
+                size="sm"
+                loading={busy === "reeval"}
+                disabled={Boolean(reeval?.running)}
+                onClick={reEvaluate}
+              >
+                {reeval?.running ? "Ré-évaluation en cours" : "Ré-évaluer l'historique"}
               </Button>
             </div>
+            {reeval?.running && (
+              <div className={styles.progress} role="progressbar" aria-valuemin={0} aria-valuemax={reeval.total ?? 0} aria-valuenow={reeval.done ?? 0}>
+                <span style={{ width: `${reeval.total ? Math.min(100, ((reeval.done ?? 0) / reeval.total) * 100) : 0}%` }} />
+                <small className="mono">
+                  {(reeval.done ?? 0).toLocaleString("fr-FR")} / {(reeval.total ?? 0).toLocaleString("fr-FR")}
+                </small>
+              </div>
+            )}
           </div>
         </PanelBody>
       </Panel>

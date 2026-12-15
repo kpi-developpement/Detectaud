@@ -36,14 +36,40 @@ class Settings:
     WHISPER_CPU_THREADS: int = int(os.getenv("WHISPER_CPU_THREADS", "0"))
     # 1 = greedy (fastest), 5 = most accurate. 2 is a good speed/accuracy trade-off for keywords.
     WHISPER_BEAM_SIZE: int = max(1, int(os.getenv("WHISPER_BEAM_SIZE", "2")))
-    # Vocabulary Whisper should recognise (company, clients, jargon). Space or comma separated.
-    WHISPER_HOTWORDS: str = os.getenv(
-        "WHISPER_HOTWORDS",
-        "Kyntus, Orange, SFR, Bouygues, Free, fibre, box, Livebox, technicien, intervention, raccordement, partenaire",
+    # Vocabulary Whisper is biased towards on EVERY 30 s window (company, operators, field jargon).
+    WHISPER_HOTWORDS: str = os.getenv("WHISPER_HOTWORDS") or (
+        "Kyntus, Orange, SFR, Bouygues, Free, Freebox, Livebox, Bbox, fibre, PTO, boîtier, ONT, box, "
+        "technicien, intervention sur site, raccordement, partenaire d'Orange, rendez-vous, débit"
     )
+    # Context sentence given to Whisper for the first window (style + domain).
+    WHISPER_INITIAL_PROMPT: str = os.getenv("WHISPER_INITIAL_PROMPT") or (
+        "Appel téléphonique professionnel entre un technicien fibre Kyntus, partenaire d'Orange, et un client ou "
+        "un collègue : intervention sur site, prise optique PTO, Freebox, Livebox, boîtier, raccordement."
+    )
+    # Word-level timestamps + probabilities (precise markers, confidence-weighted scoring). ~10-15 % slower.
+    WHISPER_WORD_TIMESTAMPS: bool = os.getenv("WHISPER_WORD_TIMESTAMPS", "true").lower() in ("1", "true", "yes")
+
+    # --- Early rejection (no Whisper pass) ---
     # Audio shorter than this (seconds) or quieter than this RMS is classified NO_SPEECH without running Whisper
     MIN_AUDIO_SEC: float = float(os.getenv("MIN_AUDIO_SEC", "1.5"))
     SILENCE_RMS: float = float(os.getenv("SILENCE_RMS", "0.003"))
+    # Less than this much voice (Silero VAD) -> NO_SPEECH (ringing, tones, empty voicemail)
+    MIN_SPEECH_SEC: float = float(os.getenv("MIN_SPEECH_SEC", "1.2"))
+    VAD_THRESHOLD: float = float(os.getenv("VAD_THRESHOLD", "0.5"))
+    # Longer audio is truncated (protects workers against corrupted / endless files)
+    MAX_AUDIO_SEC: float = float(os.getenv("MAX_AUDIO_SEC", "3600"))
+    # Telephone voice band-pass + loudness normalization before Whisper
+    AUDIO_PREPROCESS: bool = os.getenv("AUDIO_PREPROCESS", "true").lower() in ("1", "true", "yes")
+
+    # --- Scoring ---
+    # Words transcribed below this probability are "uncertain" (likely mishearing) and weigh less
+    LOW_CONFIDENCE: float = float(os.getenv("LOW_CONFIDENCE", "0.55"))
+    MEDIUM_CONFIDENCE: float = float(os.getenv("MEDIUM_CONFIDENCE", "0.75"))
+    # Risk thresholds: >= ALERT -> FRAUD_ALERT, >= REVIEW -> TO_REVIEW, below -> CLEAN
+    RISK_ALERT_THRESHOLD: int = int(os.getenv("RISK_ALERT_THRESHOLD", "70"))
+    RISK_REVIEW_THRESHOLD: int = int(os.getenv("RISK_REVIEW_THRESHOLD", "40"))
+    # Occurrences closer than this (seconds) are merged into one suspicious moment
+    MOMENT_GAP_SEC: float = float(os.getenv("MOMENT_GAP_SEC", "15"))
     # GPU only: batched inference (huge speed-up on CUDA). 0 disables.
     WHISPER_BATCH_SIZE: int = int(os.getenv("WHISPER_BATCH_SIZE", "8"))
 
@@ -55,6 +81,8 @@ class Settings:
     # Optional 100% local Ollama instance (e.g. http://ollama:11434) — never calls external cloud APIs
     LOCAL_OLLAMA_URL: str = os.getenv("LOCAL_OLLAMA_URL", "").strip()
     LOCAL_OLLAMA_MODEL: str = os.getenv("LOCAL_OLLAMA_MODEL", "qwen2.5:3b").strip()
+    # The LLM only reviews calls already flagged (FRAUD_ALERT / TO_REVIEW / SUSPECT_AI), never clean ones
+    LOCAL_OLLAMA_TIMEOUT_SEC: float = float(os.getenv("LOCAL_OLLAMA_TIMEOUT_SEC", "25"))
 
 
 settings = Settings()

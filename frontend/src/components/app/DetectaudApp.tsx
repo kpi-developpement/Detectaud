@@ -1,12 +1,14 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { AudioRecording, FolderStat, KeywordRule, OverviewStats, RecordingSort } from "@/lib/types";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { AudioRecording, FolderStat, KeywordRule, OverviewStats, RecordingSort, RecordingSummary } from "@/lib/types";
 import {
+  cancelScan,
   fetchFolderStats,
   fetchKeywords,
   fetchOverview,
+  fetchRecording,
   fetchRecordings,
   retryFailedAnalyses,
   triggerNasScan,
@@ -31,13 +33,45 @@ import styles from "./DetectaudApp.module.css";
 // WebGL only on the client, loaded after the UI
 const InteractiveBackground = dynamic(() => import("../background/InteractiveBackground"), { ssr: false });
 
+const PAGE_SIZE = 50;
+
+/** Keeps a list row in sync after the full recording changed (review, re-analysis). */
+function toSummary(r: AudioRecording, prev?: RecordingSummary): RecordingSummary {
+  return {
+    ...(prev as RecordingSummary),
+    id: r.id,
+    fileName: r.fileName,
+    dateFolder: r.dateFolder,
+    durationSec: r.durationSec,
+    verdict: r.verdict,
+    fraudDetected: r.fraudDetected,
+    riskScore: r.riskScore,
+    matchedKeywordsSummary: r.matchedKeywordsSummary,
+    alertSummary: r.alertSummary ?? null,
+    reviewStatus: r.reviewStatus,
+    analyzedAt: r.analyzedAt,
+    callerNumber: r.callerNumber ?? null,
+    calleeNumber: r.calleeNumber ?? null,
+    callStartedAt: r.callStartedAt ?? null,
+    transcriptConfidence: r.transcriptConfidence ?? null,
+    llmReview: r.llmReview ?? null,
+    potentialFalsePositiveHint: r.potentialFalsePositiveHint,
+    sourceType: r.sourceType,
+    excerpt: r.transcript ? r.transcript.slice(0, 220) : prev?.excerpt ?? null,
+  };
+}
+
 const DEFAULT_UNC = "\\\\nas.kyntus.fr\\Enregistrement\\audio_mails";
 
 export default function DetectaudApp() {
   const [tab, setTab] = useState<TabId>("audit");
   const [overview, setOverview] = useState<OverviewStats | null>(null);
-  const [recordings, setRecordings] = useState<AudioRecording[]>([]);
+  const [recordings, setRecordings] = useState<RecordingSummary[]>([]);
+  const [total, setTotal] = useState(0);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [detail, setDetail] = useState<AudioRecording | null>(null);
+  const loadedCount = useRef(PAGE_SIZE);
   const [keywords, setKeywords] = useState<KeywordRule[]>([]);
   const [verdict, setVerdict] = useState("ALL");
   const [dateFolder, setDateFolder] = useState("ALL");
@@ -58,21 +92,69 @@ export default function DetectaudApp() {
     return () => clearTimeout(t);
   }, [toast]);
 
-  const loadWorkspace = useCallback(async () => {
+  const query = useMemo(
+    () => ({ filter: verdict, dateFolder, search, sort, hideNoSpeech: hideNoSpeech && verdict !== "NO_SPEECH" }),
+    [verdict, dateFolder, search, sort, hideNoSpeech]
+  );
+
+  /**
+   * Reloads counters and the list. `keepLoaded` re-fetches as many rows as are already shown
+   * (live refresh during a scan) instead of resetting to the first page.
+   */
+  const loadWorkspace = useCallback(
+    async (keepLoaded = false) => {
+      try {
+        const size = keepLoaded ? Math.min(200, Math.max(PAGE_SIZE, loadedCount.current)) : PAGE_SIZE;
+        const [ov, pageData, stats] = await Promise.all([
+          fetchOverview(),
+          fetchRecordings({ ...query, page: 0, size }),
+          fetchFolderStats().catch(() => [] as FolderStat[]),
+        ]);
+        setOverview(ov);
+        setRecordings(pageData.items);
+        setTotal(pageData.total);
+        loadedCount.current = pageData.items.length;
+        setFolderStats(stats);
+        setSelectedId((prev) => (prev && pageData.items.some((r) => r.id === prev) ? prev : pageData.items[0]?.id ?? null));
+      } catch {
+        // backend may still be starting
+      }
+    },
+    [query]
+  );
+
+  const loadMore = useCallback(async () => {
+    if (loadingMore || recordings.length >= total) return;
+    setLoadingMore(true);
     try {
-      const [ov, recs, stats] = await Promise.all([
-        fetchOverview(),
-        fetchRecordings({ filter: verdict, dateFolder, search, sort, hideNoSpeech: hideNoSpeech && verdict !== "NO_SPEECH" }),
-        fetchFolderStats().catch(() => [] as FolderStat[]),
-      ]);
-      setOverview(ov);
-      setRecordings(recs);
-      setFolderStats(stats);
-      setSelectedId((prev) => (prev && recs.some((r) => r.id === prev) ? prev : recs[0]?.id ?? null));
+      // offset-based: page index computed from the rows already shown
+      const size = PAGE_SIZE;
+      const page = Math.floor(recordings.length / size);
+      const data = await fetchRecordings({ ...query, page, size });
+      setRecordings((prev) => {
+        const seen = new Set(prev.map((r) => r.id));
+        const next = [...prev, ...data.items.filter((r) => !seen.has(r.id))];
+        loadedCount.current = next.length;
+        return next;
+      });
+      setTotal(data.total);
     } catch {
-      // backend may still be starting
+      // ignore, the button stays available
+    } finally {
+      setLoadingMore(false);
     }
-  }, [verdict, dateFolder, search, sort, hideNoSpeech]);
+  }, [loadingMore, recordings.length, total, query]);
+
+  // Full detail (transcript, evidence) only for the opened call
+  useEffect(() => {
+    // A stale detail is ignored by id below, so nothing to reset when the selection is cleared
+    if (selectedId == null) return;
+    const ctrl = new AbortController();
+    fetchRecording(selectedId, ctrl.signal)
+      .then(setDetail)
+      .catch(() => {});
+    return () => ctrl.abort();
+  }, [selectedId]);
 
   const loadKeywords = useCallback(async () => {
     try {
@@ -94,7 +176,7 @@ export default function DetectaudApp() {
   // Live refresh while a scan runs
   useEffect(() => {
     if (!overview?.scanRunning) return;
-    const t = setInterval(loadWorkspace, 2500);
+    const t = setInterval(() => loadWorkspace(true), 4000);
     return () => clearInterval(t);
   }, [overview?.scanRunning, loadWorkspace]);
 
@@ -105,6 +187,16 @@ export default function DetectaudApp() {
       await loadWorkspace();
     } catch (err) {
       notify(err instanceof Error ? err.message : "Le scan n'a pas pu démarrer.");
+    }
+  };
+
+  const stopScan = async () => {
+    try {
+      await cancelScan();
+      notify("Arrêt demandé : les appels déjà en cours se terminent, puis le scan s'arrête.");
+      await loadWorkspace(true);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Le scan n'a pas pu être arrêté.");
     }
   };
 
@@ -149,7 +241,8 @@ export default function DetectaudApp() {
   };
 
   const onUpdated = (updated: AudioRecording) => {
-    setRecordings((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+    setRecordings((prev) => prev.map((r) => (r.id === updated.id ? toSummary(updated, r) : r)));
+    setDetail((d) => (d && d.id === updated.id ? updated : d));
     fetchOverview().then(setOverview).catch(() => {});
     fetchFolderStats().then(setFolderStats).catch(() => {});
   };
@@ -157,7 +250,7 @@ export default function DetectaudApp() {
   const scanning = Boolean(overview?.scanRunning);
 
   const tabs: TabDef[] = [
-    { id: "audit", label: "Surveillance", count: overview?.fraudAlertsTotal ?? 0, alert: true },
+    { id: "audit", label: "Surveillance", count: (overview?.fraudAlertsTotal ?? 0) + (overview?.toReviewAlerts ?? 0), alert: true },
     { id: "folders", label: scanning ? "Suivi · en direct" : "Dossiers analysés", count: folderStats.length },
     { id: "nas", label: "NAS et scans" },
     { id: "keywords", label: "Mots-clés", count: keywords.length },
@@ -188,9 +281,15 @@ export default function DetectaudApp() {
               <Button id="btn-upload-audio" loading={uploading} onClick={() => fileInput.current?.click()}>
                 Analyser un fichier
               </Button>
-              <Button id="btn-trigger-scan" variant="primary" disabled={scanning} onClick={scanAll}>
-                {scanning ? "Scan en cours" : "Scanner le NAS"}
-              </Button>
+              {scanning ? (
+                <Button id="btn-cancel-scan" variant="danger" onClick={stopScan}>
+                  Arrêter le scan
+                </Button>
+              ) : (
+                <Button id="btn-trigger-scan" variant="primary" onClick={scanAll}>
+                  Scanner le NAS
+                </Button>
+              )}
             </>
           }
         >
@@ -203,6 +302,10 @@ export default function DetectaudApp() {
               <AuditView
                 overview={overview}
                 recordings={recordings}
+                total={total}
+                onLoadMore={loadMore}
+                loadingMore={loadingMore}
+                detail={detail && detail.id === selectedId ? detail : null}
                 selectedId={selectedId}
                 onSelect={setSelectedId}
                 verdict={verdict}
@@ -237,7 +340,7 @@ export default function DetectaudApp() {
                 uncPath={overview?.nasUncPath || DEFAULT_UNC}
                 scanRunning={scanning}
                 folderStats={folderStats}
-                onScanStarted={loadWorkspace}
+                onScanStarted={() => loadWorkspace()}
                 onOpenDay={openDay}
                 onNotify={notify}
               />
@@ -251,7 +354,7 @@ export default function DetectaudApp() {
                 onNotify={notify}
               />
             )}
-            {tab === "settings" && <SettingsView annotatedCount={overview?.annotatedDatasetCount ?? 0} onSaved={loadWorkspace} onNotify={notify} />}
+            {tab === "settings" && <SettingsView annotatedCount={overview?.annotatedDatasetCount ?? 0} onSaved={() => loadWorkspace()} onNotify={notify} />}
           </FadeSwap>
         </main>
       </PageReveal>

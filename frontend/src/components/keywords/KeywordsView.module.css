@@ -74,3 +74,27 @@
     grid-template-columns: 1fr;
   }
 }
+
+.progress {
+  position: relative;
+  margin: var(--s-3) 0 var(--s-5);
+  height: 6px;
+  border-radius: 6px;
+  background: rgba(var(--fill-rgb), 0.08);
+}
+
+.progress span {
+  display: block;
+  height: 100%;
+  border-radius: 6px;
+  background: var(--gold);
+  transition: width var(--dur-base) var(--ease-out);
+}
+
+.progress small {
+  position: absolute;
+  right: 0;
+  top: 10px;
+  font-size: var(--text-xs);
+  color: var(--ink-3);
+}

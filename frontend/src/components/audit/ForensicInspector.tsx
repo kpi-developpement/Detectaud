@@ -3,21 +3,62 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { AudioRecording, KeywordMatch, SemanticSignal, TranscriptSegment } from "@/lib/types";
 import { reanalyzeRecording, updateReviewStatus } from "@/lib/api";
-import { formatTime, parseCallName, safeJsonParse, verdictLabel, verdictTone } from "@/lib/format";
+import {
+  REVIEW_LABEL,
+  callParties,
+  confidenceLevel,
+  formatTime,
+  isRetained,
+  safeJsonParse,
+  verdictLabel,
+  verdictTone,
+} from "@/lib/format";
 import FadeSwap from "../animation/FadeSwap";
 import Badge from "../ui/Badge";
 import Button from "../ui/Button";
 import EmptyState from "../ui/EmptyState";
-import { Field, TextArea } from "../ui/Field";
+import { TextArea } from "../ui/Field";
 import { Panel } from "../ui/Panel";
-import AudioTimeline, { type AudioTimelineHandle } from "./AudioTimeline";
+import AudioTimeline, { type AudioTimelineHandle, type TimelineMarker } from "./AudioTimeline";
 import styles from "./ForensicInspector.module.css";
 
 interface Props {
   recording: AudioRecording | null;
+  loading?: boolean;
   onUpdated: (updated: AudioRecording) => void;
   onNotify: (msg: string) => void;
 }
+
+/** Below this word probability a word is shown as uncertain in the transcript. */
+const LOW_WORD_P = 0.55;
+/** Detections closer than this are one suspicious moment. */
+const MOMENT_GAP_SEC = 15;
+
+interface Evidence {
+  t: number;
+  kind: "kw" | "ai";
+  label: string;
+  list?: string;
+  context: string;
+  token?: string;
+  confidence?: number | null;
+  uncertain: boolean;
+  occurrences: number;
+}
+
+interface Moment {
+  start: number;
+  items: Evidence[];
+  context: string;
+  tokens: string[];
+}
+
+const fold = (s: string) =>
+  s
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .replace(/[^a-z0-9]+/g, "");
 
 function highlight(text: string, tokens: string[]): React.ReactNode {
   const escaped = Array.from(new Set(tokens.map((t) => t.trim()).filter(Boolean)))
@@ -28,30 +69,118 @@ function highlight(text: string, tokens: string[]): React.ReactNode {
   return parts.map((p, i) => (i % 2 ? <mark key={i}>{p}</mark> : <React.Fragment key={i}>{p}</React.Fragment>));
 }
 
-const REVIEW_LABEL: Record<string, string> = {
-  CONFIRMED_FRAUD: "Fraude confirmée",
-  FALSE_POSITIVE: "Faux positif",
-  PENDING: "À qualifier",
+/** Retained detections grouped into moments: one entry per keyword per moment, no duplicates. */
+function buildMoments(matches: KeywordMatch[], signals: SemanticSignal[]): Moment[] {
+  const items: Evidence[] = [
+    ...matches
+      .filter((m) => isRetained(m.assessment))
+      .map<Evidence>((m) => ({
+        t: m.timestamp_sec,
+        kind: "kw",
+        label: m.keyword,
+        list: m.list_name,
+        context: (m.context_snippet || m.matched_text || "").replace(/^…\s*/, ""),
+        token: m.matched_text,
+        confidence: m.confidence,
+        uncertain: m.assessment === "LOW_CONFIDENCE",
+        occurrences: Math.max(1, m.occurrences ?? 1),
+      })),
+    ...signals.map<Evidence>((s) => ({
+      t: s.timestamp_sec,
+      kind: "ai",
+      label: s.label,
+      context: s.excerpt || "",
+      confidence: s.confidence,
+      uncertain: false,
+      occurrences: 1,
+    })),
+  ].sort((a, b) => a.t - b.t);
+
+  const moments: Moment[] = [];
+  for (const it of items) {
+    const last = moments[moments.length - 1];
+    if (last && it.t - last.items[last.items.length - 1].t <= MOMENT_GAP_SEC) {
+      const dup = last.items.find((x) => x.kind === it.kind && fold(x.label) === fold(it.label));
+      if (dup) {
+        dup.occurrences += it.occurrences;
+        dup.uncertain = dup.uncertain && it.uncertain;
+      } else {
+        last.items.push(it);
+      }
+    } else {
+      moments.push({ start: it.t, items: [it], context: "", tokens: [] });
+    }
+  }
+  for (const m of moments) {
+    m.context = m.items.reduce((best, x) => (x.context.length > best.length ? x.context : best), "");
+    m.tokens = m.items.map((x) => x.token || "").filter(Boolean);
+  }
+  return moments;
+}
+
+const LLM_LABEL: Record<string, { text: string; tone: "fraud" | "clean" | "neutral" }> = {
+  FRAUD: { text: "Second avis IA : fraude probable", tone: "fraud" },
+  LEGIT: { text: "Second avis IA : conversation légitime", tone: "clean" },
+  TRANSCRIPTION_ERROR: { text: "Second avis IA : erreur de transcription probable", tone: "neutral" },
 };
 
-export default function ForensicInspector({ recording, onUpdated, onNotify }: Props) {
+export default function ForensicInspector({ recording, loading, onUpdated, onNotify }: Props) {
   const player = useRef<AudioTimelineHandle>(null);
+  const transcriptBox = useRef<HTMLOListElement>(null);
   const [note, setNote] = useState("");
+  const [noteOpen, setNoteOpen] = useState(false);
   const [saving, setSaving] = useState<string | null>(null);
   const [time, setTime] = useState(0);
   const [reanalyzing, setReanalyzing] = useState(false);
 
   useEffect(() => {
     setNote(recording?.reviewerNote || "");
+    setNoteOpen(Boolean(recording?.reviewerNote));
     setTime(0);
   }, [recording?.id, recording?.reviewerNote]);
 
   const matches = useMemo(() => safeJsonParse<KeywordMatch[]>(recording?.matchesJson, []), [recording?.matchesJson]);
   const segments = useMemo(() => safeJsonParse<TranscriptSegment[]>(recording?.segmentsJson, []), [recording?.segmentsJson]);
   const signals = useMemo(() => safeJsonParse<SemanticSignal[]>(recording?.semanticSignalsJson, []), [recording?.semanticSignalsJson]);
-  const tokens = useMemo(() => matches.map((m) => m.matched_text), [matches]);
+  const moments = useMemo(() => buildMoments(matches, signals), [matches, signals]);
+  const discarded = useMemo(() => {
+    const seen = new Set<string>();
+    return matches
+      .filter((m) => !isRetained(m.assessment))
+      .filter((m) => {
+        const k = `${fold(m.keyword)}@${Math.round(m.timestamp_sec / MOMENT_GAP_SEC)}`;
+        if (seen.has(k)) return false;
+        seen.add(k);
+        return true;
+      });
+  }, [matches]);
+  const tokens = useMemo(
+    () => matches.filter((m) => isRetained(m.assessment)).map((m) => m.matched_text),
+    [matches]
+  );
+  const foldedTokens = useMemo(() => new Set(tokens.flatMap((t) => t.split(/\s+/)).map(fold).filter(Boolean)), [tokens]);
+  const markers = useMemo<TimelineMarker[]>(
+    () =>
+      moments.flatMap((mo) =>
+        mo.items.map((it) => ({ t: it.t, label: it.label, kind: it.kind === "ai" ? "ai" : it.uncertain ? "weak" : "kw" }))
+      ),
+    [moments]
+  );
+  const currentSeg = segments.findIndex((s) => time >= s.start_sec && time < s.end_sec);
 
-  const submit = async (status: "CONFIRMED_FRAUD" | "FALSE_POSITIVE" | "PENDING") => {
+  // Keeps the spoken passage visible inside the transcript box (without scrolling the page)
+  useEffect(() => {
+    const box = transcriptBox.current;
+    if (!box || currentSeg < 0) return;
+    const el = box.children[currentSeg] as HTMLElement | undefined;
+    if (!el) return;
+    const top = el.offsetTop - box.offsetTop;
+    if (top < box.scrollTop || top + el.offsetHeight > box.scrollTop + box.clientHeight) {
+      box.scrollTo({ top: Math.max(0, top - box.clientHeight / 3), behavior: "smooth" });
+    }
+  }, [currentSeg]);
+
+  const submit = async (status: "CONFIRMED_FRAUD" | "FALSE_POSITIVE" | "TRANSCRIPTION_ERROR" | "PENDING") => {
     if (!recording) return;
     setSaving(status);
     try {
@@ -61,7 +190,9 @@ export default function ForensicInspector({ recording, onUpdated, onNotify }: Pr
         status === "CONFIRMED_FRAUD"
           ? "Fraude confirmée. L'appel rejoint le jeu d'entraînement."
           : status === "FALSE_POSITIVE"
-          ? "Marqué faux positif. L'appel rejoint le jeu d'entraînement."
+          ? "Faux positif enregistré. L'appel rejoint le jeu d'entraînement."
+          : status === "TRANSCRIPTION_ERROR"
+          ? "Erreur de transcription notée : l'appel est exclu du jeu d'entraînement."
           : "Qualification retirée."
       );
     } catch (e) {
@@ -92,20 +223,27 @@ export default function ForensicInspector({ recording, onUpdated, onNotify }: Pr
 
   if (!recording) {
     return (
-      <Panel as="aside" className={styles.panel} aria-label="Inspecteur" data-reveal>
-        <EmptyState title="Choisissez un appel">
-          Sélectionnez un enregistrement dans la liste pour l&apos;écouter, lire la transcription et le qualifier.
+      <Panel as="aside" className={styles.panel} aria-label="Inspecteur" aria-busy={loading || undefined} data-reveal>
+        <EmptyState title={loading ? "Ouverture de l'appel…" : "Choisissez un appel"}>
+          {loading
+            ? "Chargement de la transcription et des détections."
+            : "Sélectionnez un enregistrement dans la liste pour l'écouter, lire la transcription et le qualifier."}
         </EmptyState>
       </Panel>
     );
   }
 
   const tone = verdictTone(recording.verdict);
-  const call = parseCallName(recording.fileName);
+  const call = callParties(recording);
+  const reliability = confidenceLevel(recording.transcriptConfidence);
+  const llm = recording.llmReview ? LLM_LABEL[recording.llmReview] : null;
+  const hasSpeech = tone !== "silent" && tone !== "error";
+  const reviewTone =
+    recording.reviewStatus === "CONFIRMED_FRAUD" ? "fraud" : recording.reviewStatus === "FALSE_POSITIVE" ? "clean" : "neutral";
 
   return (
     <Panel as="aside" className={styles.panel} aria-label="Inspecteur de l'appel" data-reveal>
-      <FadeSwap swapKey={recording.id}>
+      <FadeSwap swapKey={recording.id} className={styles.swap}>
         <header className={styles.head}>
           <div className={styles.headText}>
             <h2 className={styles.title}>
@@ -123,36 +261,36 @@ export default function ForensicInspector({ recording, onUpdated, onNotify }: Pr
             </h2>
             <p className={`${styles.meta} mono`} title={recording.remotePath}>
               {recording.dateFolder}
-              {call.time && ` à ${call.time}`} · {recording.durationSec ? formatTime(recording.durationSec) : "--:--"} · {recording.fileName}
+              {call.time && ` à ${call.time}`} · {recording.durationSec ? formatTime(recording.durationSec) : "--:--"}
+              {recording.speechSec ? ` (parole ${formatTime(recording.speechSec)})` : ""} · {recording.fileName}
             </p>
           </div>
           <div className={styles.headSide}>
-            <div className={`${styles.risk} ${styles[tone]}`}>
-              <span className={styles.riskValue}>{tone === "silent" || tone === "error" ? "–" : recording.riskScore}</span>
-              <span className={styles.riskLabel}>{verdictLabel(recording.verdict)}</span>
+            <div className={`${styles.risk} ${styles[tone]}`} aria-label={`Score ${recording.riskScore} sur 100, ${verdictLabel(recording.verdict)}`}>
+              <span className={styles.riskValue}>{hasSpeech ? recording.riskScore : "–"}</span>
+              <span className={styles.riskText}>
+                <span className={styles.riskLabel}>{verdictLabel(recording.verdict)}</span>
+                {reliability && hasSpeech && (
+                  <span className={`${styles.reliability} ${styles[`rel_${reliability.tone}`]}`} title="Probabilité moyenne des mots transcrits">
+                    Transcription {reliability.label.toLowerCase()} · {Math.round((recording.transcriptConfidence ?? 0) * 100)} %
+                  </span>
+                )}
+              </span>
             </div>
-            <Button id="btn-reanalyze" size="sm" variant={tone === "error" ? "primary" : "secondary"} loading={reanalyzing} onClick={reanalyze}>
+            <Button id="btn-reanalyze" size="sm" variant={tone === "error" ? "primary" : "ghost"} loading={reanalyzing} onClick={reanalyze}>
               Ré-analyser
             </Button>
           </div>
         </header>
 
         <div className={styles.body}>
-          <AudioTimeline
-            ref={player}
-            src={`/api/recordings/${recording.id}/audio`}
-            duration={recording.durationSec}
-            matches={matches}
-            signals={signals}
-            onTime={setTime}
-          />
-
+          <AudioTimeline ref={player} src={`/api/recordings/${recording.id}/audio`} duration={recording.durationSec} markers={markers} onTime={setTime} />
 
           {tone === "error" && (
             <section className={styles.errorBox} role="alert">
               <h3>L&apos;analyse de cet appel a échoué</h3>
               <p className="mono">{recording.aiExplanation || "Erreur inconnue."}</p>
-              <p>Corrigez la cause (service IA arrêté, modèle manquant…) puis cliquez sur « Ré-analyser ».</p>
+              <p>Corrigez la cause (service IA arrêté, audio illisible…) puis cliquez sur « Ré-analyser ».</p>
             </section>
           )}
 
@@ -163,39 +301,56 @@ export default function ForensicInspector({ recording, onUpdated, onNotify }: Pr
             </section>
           )}
 
-          {(matches.length > 0 || signals.length > 0) && (
-            <section className={styles.evidence} aria-label="Pourquoi cette alerte">
+          {hasSpeech && (
+            <section className={`${styles.synthesis} ${styles[`syn_${tone}`] ?? ""}`} aria-label="Synthèse">
+              <p className={styles.synText}>{recording.aiExplanation || "Pas d'explication pour cet appel."}</p>
+              {(llm || recording.potentialFalsePositiveHint) && (
+                <div className={styles.synTags}>
+                  {llm && <Badge tone={llm.tone}>{llm.text}</Badge>}
+                  {recording.potentialFalsePositiveHint && <Badge tone="neutral">Faux positif possible : écoutez le passage</Badge>}
+                </div>
+              )}
+            </section>
+          )}
+
+          {moments.length > 0 && (
+            <section aria-label="Moments suspects">
               <div className={styles.sectionHead}>
-                <h3>Pourquoi cette alerte</h3>
-                <span>{matches.length + signals.length} élément{matches.length + signals.length > 1 ? "s" : ""}</span>
+                <h3>Moments suspects</h3>
+                <span>
+                  {moments.length} passage{moments.length > 1 ? "s" : ""}
+                </span>
               </div>
-              <ol className={styles.evidenceList}>
-                {matches.map((m, i) => (
-                  <li key={`m${i}`}>
-                    <button type="button" className={styles.evidenceItem} onClick={() => player.current?.seek(m.timestamp_sec)}>
-                      <span className={styles.evidenceHead}>
-                        <span className={`${styles.evidenceKind} ${m.list_name === "LISTE_1" ? styles.kindL1 : styles.kindL2}`}>
-                          Mot-clé {m.list_name === "LISTE_1" ? "liste 1" : "liste 2"}
+              <ol className={styles.moments}>
+                {moments.map((mo, i) => (
+                  <li key={i}>
+                    <button type="button" className={styles.moment} onClick={() => player.current?.seek(Math.max(0, mo.start - 2))}>
+                      <span className={`${styles.momentTime} mono`}>{formatTime(mo.start)}</span>
+                      <span className={styles.momentBody}>
+                        <span className={styles.chips}>
+                          {mo.items.map((it, j) => (
+                            <span
+                              key={j}
+                              className={`${styles.chip} ${it.kind === "ai" ? styles.chipAi : it.list === "LISTE_1" ? styles.chipL1 : styles.chipL2} ${
+                                it.uncertain ? styles.chipUncertain : ""
+                              }`}
+                              title={
+                                it.kind === "ai"
+                                  ? `Signal IA · ${Math.round((it.confidence ?? 0) * 100)} %`
+                                  : `${it.list === "LISTE_1" ? "Liste 1" : "Liste 2"}${
+                                      it.confidence != null ? ` · confiance de transcription ${Math.round(it.confidence * 100)} %` : ""
+                                    }`
+                              }
+                            >
+                              {it.kind === "ai" ? "IA · " : ""}
+                              {it.label}
+                              {it.occurrences > 1 && <span className={styles.times}>×{it.occurrences}</span>}
+                              {it.uncertain && <span className={styles.unsure}>incertain</span>}
+                            </span>
+                          ))}
                         </span>
-                        <strong>« {m.keyword} »</strong>
-                        {m.match_type === "INFLECTION" && m.matched_text.toLowerCase() !== m.keyword.toLowerCase() && (
-                          <span className={styles.evidenceVariant}>dit « {m.matched_text} »</span>
-                        )}
-                        <span className={`${styles.evidenceTime} mono`}>{formatTime(m.timestamp_sec)} ▸</span>
+                        {mo.context && <q className={styles.quote}>{highlight(mo.context, mo.tokens)}</q>}
                       </span>
-                      <q className={styles.quote}>{highlight(m.context_snippet || m.matched_text, [m.matched_text])}</q>
-                    </button>
-                  </li>
-                ))}
-                {signals.map((s, i) => (
-                  <li key={`s${i}`}>
-                    <button type="button" className={styles.evidenceItem} onClick={() => player.current?.seek(s.timestamp_sec)}>
-                      <span className={styles.evidenceHead}>
-                        <span className={`${styles.evidenceKind} ${styles.kindAi}`}>IA · {Math.round(s.confidence * 100)} %</span>
-                        <strong>{s.label}</strong>
-                        <span className={`${styles.evidenceTime} mono`}>{formatTime(s.timestamp_sec)} ▸</span>
-                      </span>
-                      {s.excerpt && <q className={styles.quote}>{s.excerpt}</q>}
                     </button>
                   </li>
                 ))}
@@ -203,87 +358,123 @@ export default function ForensicInspector({ recording, onUpdated, onNotify }: Pr
             </section>
           )}
 
-          <section className={`${styles.ai} ${styles[`ai_${tone}`] ?? ""}`}>
-            <div className={styles.sectionHead}>
-              <h3>Lecture de l&apos;IA</h3>
-              <span className="mono">contexte {recording.semanticScore}/100</span>
-            </div>
-            <p className={styles.aiText}>{recording.aiExplanation || "Pas d'explication pour cet appel."}</p>
-            {signals.length > 0 && (
-              <ul className={styles.signals}>
-                {signals.map((s, i) => (
+          {discarded.length > 0 && (
+            <details className={styles.discarded}>
+              <summary>
+                {discarded.length} détection{discarded.length > 1 ? "s" : ""} écartée{discarded.length > 1 ? "s" : ""} automatiquement
+              </summary>
+              <ul>
+                {discarded.map((m, i) => (
                   <li key={i}>
-                    <button type="button" onClick={() => player.current?.seek(s.timestamp_sec)}>
-                      <span className="mono">{formatTime(s.timestamp_sec)}</span>
-                      <span className={styles.signalLabel}>{s.label}</span>
-                      <span className={styles.confidence}>
-                        <span style={{ width: `${Math.round(s.confidence * 100)}%` }} />
+                    <button type="button" onClick={() => player.current?.seek(Math.max(0, m.timestamp_sec - 2))}>
+                      <span className="mono">{formatTime(m.timestamp_sec)}</span>
+                      <strong>« {m.matched_text || m.keyword} »</strong>
+                      <span>
+                        {m.reason ||
+                          (m.assessment === "LIKELY_MISHEARD" ? "probablement mal transcrit" : "contexte métier normal")}
                       </span>
-                      <span className="mono">{Math.round(s.confidence * 100)} %</span>
                     </button>
                   </li>
                 ))}
               </ul>
-            )}
-            {recording.potentialFalsePositiveHint && (
-              <p className={styles.hint}>Un seul mot-clé, dans un contexte qui semble technique ou administratif. Écoutez le passage avant de trancher.</p>
-            )}
-          </section>
+            </details>
+          )}
 
-          <section>
-            <div className={styles.sectionHead}>
-              <h3>Transcription</h3>
-              <span>{segments.length} passages</span>
-            </div>
-            {segments.length > 0 ? (
-              <ol className={styles.segments}>
-                {segments.map((seg, i) => {
-                  const current = time >= seg.start_sec && time < seg.end_sec;
-                  return (
+          {hasSpeech && (
+            <section className={styles.transcript}>
+              <div className={styles.sectionHead}>
+                <h3>Transcription</h3>
+                <span>
+                  {segments.length} passage{segments.length > 1 ? "s" : ""}
+                  {segments.some((s) => s.words?.length) && " · mots incertains soulignés"}
+                </span>
+              </div>
+              {segments.length > 0 ? (
+                <ol ref={transcriptBox} className={styles.segments}>
+                  {segments.map((seg, i) => (
                     <li key={i}>
                       <button
                         id={`transcript-seg-${i}`}
                         type="button"
-                        className={`${styles.segment} ${current ? styles.current : ""}`}
+                        className={`${styles.segment} ${i === currentSeg ? styles.current : ""}`}
                         onClick={() => player.current?.seek(seg.start_sec)}
                       >
                         <span className={`${styles.segTime} mono`}>{formatTime(seg.start_sec)}</span>
-                        <span className={styles.segText}>{highlight(seg.text, tokens)}</span>
+                        <span className={styles.segText}>
+                          {seg.words?.length
+                            ? seg.words.map((w, j) => {
+                                const hit = foldedTokens.has(fold(w.w));
+                                const low = w.p < LOW_WORD_P;
+                                const cls = [hit ? styles.hit : "", low ? styles.low : ""].filter(Boolean).join(" ");
+                                return (
+                                  <React.Fragment key={j}>
+                                    {j > 0 && " "}
+                                    {cls ? (
+                                      <span className={cls} title={low ? `Mot incertain (${Math.round(w.p * 100)} %)` : undefined}>
+                                        {w.w.trim()}
+                                      </span>
+                                    ) : (
+                                      w.w.trim()
+                                    )}
+                                  </React.Fragment>
+                                );
+                              })
+                            : highlight(seg.text, tokens)}
+                        </span>
                       </button>
                     </li>
-                  );
-                })}
-              </ol>
-            ) : (
-              <p className={styles.plain}>{recording.transcript ? highlight(recording.transcript, tokens) : "Aucun texte : l'audio est silencieux ou l'analyse a échoué."}</p>
-            )}
-          </section>
+                  ))}
+                </ol>
+              ) : (
+                <p className={styles.plain}>{recording.transcript ? highlight(recording.transcript, tokens) : "Aucun texte."}</p>
+              )}
+            </section>
+          )}
+        </div>
 
-          <section className={styles.review}>
-            <div className={styles.sectionHead}>
-              <h3>Qualification</h3>
-              <Badge tone={recording.reviewStatus === "CONFIRMED_FRAUD" ? "fraud" : recording.reviewStatus === "FALSE_POSITIVE" ? "clean" : "neutral"}>
-                {REVIEW_LABEL[recording.reviewStatus] ?? "À qualifier"}
-              </Badge>
-            </div>
-            <Field label="Note d'audit" htmlFor="auditor-review-note" hint="Optionnel : motif, matricule, référence du dossier.">
-              <TextArea id="auditor-review-note" rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
-            </Field>
+        <footer className={styles.review} aria-label="Qualification">
+          {noteOpen && (
+            <TextArea
+              id="auditor-review-note"
+              rows={2}
+              className={styles.note}
+              placeholder="Note d'audit (optionnel) : motif, matricule, référence du dossier"
+              aria-label="Note d'audit"
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+            />
+          )}
+          <div className={styles.reviewBar}>
+            <Badge tone={reviewTone}>{REVIEW_LABEL[recording.reviewStatus] ?? "À qualifier"}</Badge>
+            <button type="button" className={styles.noteToggle} onClick={() => setNoteOpen((v) => !v)} aria-expanded={noteOpen}>
+              {noteOpen ? "Masquer la note" : note ? "Note ✎" : "Ajouter une note"}
+            </button>
             <div className={styles.reviewActions}>
-              <Button id="btn-confirm-fraud" variant="danger" loading={saving === "CONFIRMED_FRAUD"} disabled={!!saving} onClick={() => submit("CONFIRMED_FRAUD")}>
-                Confirmer la fraude
-              </Button>
-              <Button id="btn-mark-legitimate" variant="success" loading={saving === "FALSE_POSITIVE"} disabled={!!saving} onClick={() => submit("FALSE_POSITIVE")}>
-                Marquer faux positif
-              </Button>
               {recording.reviewStatus !== "PENDING" && (
                 <Button variant="ghost" size="sm" disabled={!!saving} onClick={() => submit("PENDING")}>
-                  Retirer la qualification
+                  Retirer
                 </Button>
               )}
+              <Button
+                id="btn-mark-transcription-error"
+                size="sm"
+                variant="secondary"
+                loading={saving === "TRANSCRIPTION_ERROR"}
+                disabled={!!saving}
+                onClick={() => submit("TRANSCRIPTION_ERROR")}
+                title="La détection vient d'un mot mal transcrit : exclu du jeu d'entraînement"
+              >
+                Erreur de transcription
+              </Button>
+              <Button id="btn-mark-legitimate" size="sm" variant="success" loading={saving === "FALSE_POSITIVE"} disabled={!!saving} onClick={() => submit("FALSE_POSITIVE")}>
+                Faux positif
+              </Button>
+              <Button id="btn-confirm-fraud" size="sm" variant="danger" loading={saving === "CONFIRMED_FRAUD"} disabled={!!saving} onClick={() => submit("CONFIRMED_FRAUD")}>
+                Confirmer la fraude
+              </Button>
             </div>
-          </section>
-        </div>
+          </div>
+        </footer>
       </FadeSwap>
     </Panel>
   );

@@ -10,7 +10,7 @@ interface Props {
   onFilter: (filter: string) => void;
 }
 
-/** Four key counters that double as verdict filters. */
+/** Key counters that double as verdict filters. */
 export default function MetricStrip({ overview, activeFilter, onFilter }: Props) {
   const items = [
     {
@@ -26,6 +26,13 @@ export default function MetricStrip({ overview, activeFilter, onFilter }: Props)
       value: overview?.fraudAlertsTotal ?? 0,
       sub: `${overview?.keywordAlerts ?? 0} déclenchées par mots-clés`,
       tone: styles.fraud,
+    },
+    {
+      id: "TO_REVIEW",
+      label: "À vérifier",
+      value: overview?.toReviewAlerts ?? 0,
+      sub: "Signal faible ou transcription incertaine",
+      tone: styles.suspect,
     },
     {
       id: "SUSPECT_AI",

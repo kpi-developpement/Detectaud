@@ -13,8 +13,10 @@ import java.util.*;
 public class KeywordController {
 
     private final KeywordRuleRepository keywordRepo;
+    private final com.kyntus.detectaud.service.AiClientService aiClient;
 
-    public KeywordController(KeywordRuleRepository keywordRepo) {
+    public KeywordController(KeywordRuleRepository keywordRepo, com.kyntus.detectaud.service.AiClientService aiClient) {
+        this.aiClient = aiClient;
         this.keywordRepo = keywordRepo;
     }
 
@@ -38,6 +40,7 @@ public class KeywordController {
             return ResponseEntity.status(409).body(Map.of("error", "Ce mot-clé existe déjà dans le dictionnaire."));
         }
         KeywordRule saved = keywordRepo.save(new KeywordRule(term, norm, listName, true));
+        aiClient.invalidateKeywords();
         return ResponseEntity.ok(saved);
     }
 
@@ -57,6 +60,7 @@ public class KeywordController {
             String norm = InitialDataSeeder.normalizeTerm(clean);
             if (!norm.isEmpty() && keywordRepo.findByNormalizedTerm(norm).isEmpty()) {
                 keywordRepo.save(new KeywordRule(clean, norm, listName, true));
+                aiClient.invalidateKeywords();
                 added++;
             } else {
                 skipped++;
@@ -81,6 +85,7 @@ public class KeywordController {
                 rule.setListName(ln);
             }
         }
+        aiClient.invalidateKeywords();
         return ResponseEntity.ok(keywordRepo.save(rule));
     }
 
@@ -90,6 +95,7 @@ public class KeywordController {
             return ResponseEntity.notFound().build();
         }
         keywordRepo.deleteById(id);
+        aiClient.invalidateKeywords();
         return ResponseEntity.ok(Map.of("deleted", true));
     }
 }

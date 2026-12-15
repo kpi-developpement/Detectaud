@@ -9,7 +9,11 @@ import java.time.Instant;
         @Index(name = "idx_rec_verdict", columnList = "verdict"),
         @Index(name = "idx_rec_fraud", columnList = "fraudDetected"),
         @Index(name = "idx_rec_review", columnList = "reviewStatus"),
-        @Index(name = "idx_rec_analyzed_at", columnList = "analyzedAt")
+        @Index(name = "idx_rec_analyzed_at", columnList = "analyzedAt"),
+        @Index(name = "idx_rec_risk", columnList = "riskScore"),
+        @Index(name = "idx_rec_caller", columnList = "callerNumber"),
+        @Index(name = "idx_rec_callee", columnList = "calleeNumber"),
+        @Index(name = "idx_rec_call_started", columnList = "callStartedAt")
 })
 public class AudioRecording {
 
@@ -45,7 +49,7 @@ public class AudioRecording {
     private String segmentsJson;
 
     @Column(nullable = false, length = 32)
-    private String verdict; // FRAUD_ALERT, SUSPECT_AI, CLEAN, ERROR
+    private String verdict; // FRAUD_ALERT, SUSPECT_AI, TO_REVIEW, CLEAN, NO_SPEECH, ERROR
 
     @Column(nullable = false)
     private boolean fraudDetected;
@@ -84,7 +88,7 @@ public class AudioRecording {
     private String engineUsed;
 
     @Column(nullable = false, length = 32)
-    private String reviewStatus = "PENDING"; // PENDING, CONFIRMED_FRAUD, FALSE_POSITIVE
+    private String reviewStatus = "PENDING"; // PENDING, CONFIRMED_FRAUD, FALSE_POSITIVE, TRANSCRIPTION_ERROR
 
     @Column(columnDefinition = "TEXT")
     private String reviewerNote;
@@ -93,6 +97,30 @@ public class AudioRecording {
 
     @Column(nullable = false)
     private Instant analyzedAt = Instant.now();
+
+    // --- Call metadata parsed from the NAS file name (caller_callee_yyyy-MM-dd-HH-mm-ss_xxx.mp3) ---
+    @Column(length = 32)
+    private String callerNumber;
+
+    @Column(length = 32)
+    private String calleeNumber;
+
+    private Instant callStartedAt;
+
+    // --- Analysis quality ---
+    /** Mean word recognition probability (0..1), null for old analyses. */
+    private Double transcriptConfidence;
+
+    /** Seconds of detected voice. */
+    private Double speechSec;
+
+    /** One-line reason shown in lists ("« cash » à 01:12 : …"), so lists never load the heavy JSON. */
+    @Column(length = 500)
+    private String alertSummary;
+
+    /** Local LLM second opinion on flagged calls: FRAUD, LEGIT, TRANSCRIPTION_ERROR. */
+    @Column(length = 32)
+    private String llmReview;
 
     public Long getId() {
         return id;
@@ -316,5 +344,61 @@ public class AudioRecording {
 
     public void setAnalyzedAt(Instant analyzedAt) {
         this.analyzedAt = analyzedAt;
+    }
+
+    public String getCallerNumber() {
+        return callerNumber;
+    }
+
+    public void setCallerNumber(String callerNumber) {
+        this.callerNumber = callerNumber;
+    }
+
+    public String getCalleeNumber() {
+        return calleeNumber;
+    }
+
+    public void setCalleeNumber(String calleeNumber) {
+        this.calleeNumber = calleeNumber;
+    }
+
+    public Instant getCallStartedAt() {
+        return callStartedAt;
+    }
+
+    public void setCallStartedAt(Instant callStartedAt) {
+        this.callStartedAt = callStartedAt;
+    }
+
+    public Double getTranscriptConfidence() {
+        return transcriptConfidence;
+    }
+
+    public void setTranscriptConfidence(Double transcriptConfidence) {
+        this.transcriptConfidence = transcriptConfidence;
+    }
+
+    public Double getSpeechSec() {
+        return speechSec;
+    }
+
+    public void setSpeechSec(Double speechSec) {
+        this.speechSec = speechSec;
+    }
+
+    public String getAlertSummary() {
+        return alertSummary;
+    }
+
+    public void setAlertSummary(String alertSummary) {
+        this.alertSummary = alertSummary;
+    }
+
+    public String getLlmReview() {
+        return llmReview;
+    }
+
+    public void setLlmReview(String llmReview) {
+        this.llmReview = llmReview;
     }
 }

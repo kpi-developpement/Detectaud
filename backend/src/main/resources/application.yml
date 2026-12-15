@@ -26,12 +26,26 @@ spring:
       hibernate:
         jdbc:
           time_zone: UTC
+          batch_size: 100
+        order_updates: true
 
 detectaud:
   ai-service-url: ${AI_SERVICE_URL:http://localhost:8000}
   audio-cache-dir: ${AUDIO_CACHE_DIR:./data/audio-cache}
   scan:
     parallelism: ${SCAN_PARALLELISM:3}
+    # Smaller files are ringing / hang-ups: NO_SPEECH without download nor AI
+    min-audio-bytes: ${SCAN_MIN_AUDIO_BYTES:3000}
+  ai:
+    connect-timeout-sec: ${AI_CONNECT_TIMEOUT_SEC:5}
+    # Upper bound for one transcription (a corrupted file can never block a worker)
+    read-timeout-sec: ${AI_READ_TIMEOUT_SEC:900}
+  cache:
+    # Local audio copies; the NAS stays the source of truth (re-downloaded on demand)
+    clean-days: ${AUDIO_CACHE_CLEAN_DAYS:7}
+    alert-days: ${AUDIO_CACHE_ALERT_DAYS:0}
+    max-gb: ${AUDIO_CACHE_MAX_GB:0}
+    purge-cron: ${AUDIO_CACHE_PURGE_CRON:0 40 3 * * *}
   nas:
     mode: ${NAS_MODE:SMB}
     host: ${NAS_HOST:nas.kyntus.fr}

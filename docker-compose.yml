@@ -50,12 +50,21 @@ services:
       WHISPER_NUM_WORKERS: ${WHISPER_NUM_WORKERS:-3}
       WHISPER_CPU_THREADS: ${WHISPER_CPU_THREADS:-0}
       WHISPER_BEAM_SIZE: ${WHISPER_BEAM_SIZE:-2}
-      WHISPER_HOTWORDS: ${WHISPER_HOTWORDS:-Kyntus, Orange, SFR, Bouygues, Free, fibre, box, Livebox, technicien, intervention, raccordement, partenaire}
+      # Vide = vocabulaire télécom par défaut (voir ai-service/app/config.py)
+      WHISPER_HOTWORDS: ${WHISPER_HOTWORDS:-}
+      WHISPER_WORD_TIMESTAMPS: ${WHISPER_WORD_TIMESTAMPS:-true}
+      AUDIO_PREPROCESS: ${AUDIO_PREPROCESS:-true}
+      MIN_SPEECH_SEC: ${MIN_SPEECH_SEC:-1.2}
+      MAX_AUDIO_SEC: ${MAX_AUDIO_SEC:-3600}
+      LOW_CONFIDENCE: ${LOW_CONFIDENCE:-0.55}
+      RISK_ALERT_THRESHOLD: ${RISK_ALERT_THRESHOLD:-70}
+      RISK_REVIEW_THRESHOLD: ${RISK_REVIEW_THRESHOLD:-40}
       WHISPER_BATCH_SIZE: ${WHISPER_BATCH_SIZE:-0}
       WHISPER_DOWNLOAD_ROOT: /app/models/whisper
       CUSTOM_CAMEMBERT_MODEL_DIR: /app/models/kyntus-fraud-camembert
       LOCAL_OLLAMA_URL: ${LOCAL_OLLAMA_URL:-}
       LOCAL_OLLAMA_MODEL: ${LOCAL_OLLAMA_MODEL:-qwen2.5:3b}
+      LOCAL_OLLAMA_TIMEOUT_SEC: ${LOCAL_OLLAMA_TIMEOUT_SEC:-25}
       TZ: ${TZ:-Africa/Casablanca}
     ports:
       # Debug uniquement (curl http://127.0.0.1:8010/health sur le serveur)
@@ -94,6 +103,11 @@ services:
       NAS_LOCAL_FALLBACK_DIR: /app/data/nas-mirror/audio_mails
       SCAN_AUTO_FALLBACK_LOCAL: ${SCAN_AUTO_FALLBACK_LOCAL:-true}
       SCAN_PARALLELISM: ${SCAN_PARALLELISM:-3}
+      SCAN_MIN_AUDIO_BYTES: ${SCAN_MIN_AUDIO_BYTES:-3000}
+      AI_READ_TIMEOUT_SEC: ${AI_READ_TIMEOUT_SEC:-900}
+      AUDIO_CACHE_CLEAN_DAYS: ${AUDIO_CACHE_CLEAN_DAYS:-7}
+      AUDIO_CACHE_ALERT_DAYS: ${AUDIO_CACHE_ALERT_DAYS:-0}
+      AUDIO_CACHE_MAX_GB: ${AUDIO_CACHE_MAX_GB:-0}
       TZ: ${TZ:-Africa/Casablanca}
       JAVA_TOOL_OPTIONS: "-Duser.timezone=${TZ:-Africa/Casablanca} -XX:MaxRAMPercentage=60"
     ports:

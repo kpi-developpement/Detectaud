@@ -2,7 +2,7 @@
   display: flex;
   align-items: center;
   gap: var(--s-4);
-  padding: var(--s-4);
+  padding: var(--s-3) var(--s-4);
   border-radius: 14px;
   background: rgba(var(--veil-rgb), 0.55);
   border: 1px solid var(--line);
@@ -33,6 +33,7 @@
   position: relative;
   flex: 1;
   height: 32px;
+  margin-top: 8px;
   display: flex;
   align-items: center;
 }
@@ -63,32 +64,60 @@
   background: var(--ink);
 }
 
+/* Markers sit above the track; a 24px hit area around a 10px diamond */
 .marker {
   position: absolute;
-  top: 0;
+  top: -10px;
+  width: 24px;
+  height: 22px;
+  margin-left: -12px;
+  display: grid;
+  place-items: center;
+}
+
+.marker::before {
+  content: "";
   width: 10px;
   height: 10px;
-  margin-left: -5px;
   border-radius: 2px;
   transform: rotate(45deg);
   transition: transform var(--dur-fast) var(--ease-out);
 }
 
-.marker:hover,
-.marker:focus-visible {
-  transform: rotate(45deg) scale(1.4);
+.marker:hover::before,
+.marker:focus-visible::before {
+  transform: rotate(45deg) scale(1.35);
 }
 
-.kw {
+.kw::before {
   background: var(--gold);
   box-shadow: 0 0 10px rgba(var(--gold-rgb), 0.8);
 }
 
-.signal {
-  top: auto;
-  bottom: 0;
+.ai::before {
   background: var(--suspect);
   box-shadow: 0 0 10px rgba(var(--suspect-rgb), 0.8);
+}
+
+.weak::before {
+  background: transparent;
+  border: 1.5px solid var(--ink-3);
+}
+
+.count {
+  position: absolute;
+  top: -8px;
+  left: 50%;
+  transform: translateX(-50%);
+  min-width: 15px;
+  padding: 0 4px;
+  border-radius: 8px;
+  font-size: 10px;
+  line-height: 14px;
+  font-weight: 600;
+  background: var(--ink);
+  color: var(--night-0);
+  pointer-events: none;
 }
 
 .clock {

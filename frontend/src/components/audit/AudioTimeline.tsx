@@ -1,7 +1,6 @@
 "use client";
 
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
-import type { KeywordMatch, SemanticSignal } from "@/lib/types";
+import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { formatTime } from "@/lib/format";
 import styles from "./AudioTimeline.module.css";
 
@@ -9,20 +8,50 @@ export interface AudioTimelineHandle {
   seek: (sec: number) => void;
 }
 
+export interface TimelineMarker {
+  t: number;
+  label: string;
+  /** kw = retained keyword, ai = semantic signal, weak = uncertain detection */
+  kind: "kw" | "ai" | "weak";
+}
+
 interface Props {
   src: string;
   duration: number | null;
-  matches: KeywordMatch[];
-  signals: SemanticSignal[];
+  markers: TimelineMarker[];
   onTime: (sec: number) => void;
 }
 
+interface Cluster {
+  t: number;
+  kind: TimelineMarker["kind"];
+  labels: string[];
+}
+
+/** Markers closer than `minPct` of the track are merged so they never overlap. */
+function clusterMarkers(markers: TimelineMarker[], total: number, minPct = 3): Cluster[] {
+  if (total <= 0) return [];
+  const rank = { kw: 0, ai: 1, weak: 2 } as const;
+  const sorted = [...markers].filter((m) => isFinite(m.t)).sort((a, b) => a.t - b.t);
+  const out: Cluster[] = [];
+  for (const m of sorted) {
+    const last = out[out.length - 1];
+    if (last && ((m.t - last.t) / total) * 100 < minPct) {
+      if (!last.labels.includes(m.label)) last.labels.push(m.label);
+      if (rank[m.kind] < rank[last.kind]) last.kind = m.kind;
+    } else {
+      out.push({ t: m.t, kind: m.kind, labels: [m.label] });
+    }
+  }
+  return out;
+}
+
 /**
- * Player with a timeline where every keyword hit (champagne) and AI signal (violet)
- * is a clickable marker that jumps to the exact second.
+ * Player whose timeline shows detections as markers (keyword: champagne, AI: violet,
+ * uncertain: hollow). Nearby detections are grouped into one marker with a count.
  */
 const AudioTimeline = forwardRef<AudioTimelineHandle, Props>(function AudioTimeline(
-  { src, duration, matches, signals, onTime },
+  { src, duration, markers, onTime },
   ref
 ) {
   const audio = useRef<HTMLAudioElement>(null);
@@ -53,6 +82,7 @@ const AudioTimeline = forwardRef<AudioTimelineHandle, Props>(function AudioTimel
   };
 
   const pct = (sec: number) => (total > 0 ? Math.min(100, (sec / total) * 100) : 0);
+  const clusters = useMemo(() => clusterMarkers(markers, total), [markers, total]);
 
   return (
     <div className={styles.wrap}>
@@ -95,28 +125,22 @@ const AudioTimeline = forwardRef<AudioTimelineHandle, Props>(function AudioTimel
           onChange={(e) => seek(Number(e.target.value))}
           style={{ ["--progress" as string]: `${pct(time)}%` }}
         />
-        {matches.map((m, i) => (
-          <button
-            key={`m-${i}`}
-            type="button"
-            className={`${styles.marker} ${styles.kw}`}
-            style={{ left: `${pct(m.timestamp_sec)}%` }}
-            onClick={() => seek(m.timestamp_sec)}
-            aria-label={`Écouter « ${m.keyword} » à ${formatTime(m.timestamp_sec)}`}
-            title={`${formatTime(m.timestamp_sec)} · ${m.keyword}`}
-          />
-        ))}
-        {signals.map((s, i) => (
-          <button
-            key={`s-${i}`}
-            type="button"
-            className={`${styles.marker} ${styles.signal}`}
-            style={{ left: `${pct(s.timestamp_sec)}%` }}
-            onClick={() => seek(s.timestamp_sec)}
-            aria-label={`Écouter le signal « ${s.label} » à ${formatTime(s.timestamp_sec)}`}
-            title={`${formatTime(s.timestamp_sec)} · ${s.label}`}
-          />
-        ))}
+        {clusters.map((c, i) => {
+          const text = `${formatTime(c.t)} · ${c.labels.join(", ")}`;
+          return (
+            <button
+              key={`${c.t}-${i}`}
+              type="button"
+              className={`${styles.marker} ${styles[c.kind]}`}
+              style={{ left: `${pct(c.t)}%` }}
+              onClick={() => seek(Math.max(0, c.t - 1))}
+              aria-label={`Écouter ${c.labels.map((l) => `« ${l} »`).join(", ")} à ${formatTime(c.t)}`}
+              title={text}
+            >
+              {c.labels.length > 1 && <span className={styles.count}>{c.labels.length}</span>}
+            </button>
+          );
+        })}
       </div>
 
       <span className={`${styles.clock} mono`}>

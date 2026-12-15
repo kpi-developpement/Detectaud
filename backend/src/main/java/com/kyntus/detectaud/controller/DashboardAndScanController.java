@@ -7,6 +7,8 @@ import com.kyntus.detectaud.repository.KeywordRuleRepository;
 import com.kyntus.detectaud.repository.NasSettingsRepository;
 import com.kyntus.detectaud.repository.ScanJobRepository;
 import com.kyntus.detectaud.service.AiClientService;
+import com.kyntus.detectaud.service.AudioCacheService;
+import com.kyntus.detectaud.service.RecordingQueryService;
 import com.kyntus.detectaud.service.ScanOrchestratorService;
 import com.kyntus.detectaud.service.SmbNasService;
 import org.springframework.http.ResponseEntity;
@@ -28,6 +30,8 @@ public class DashboardAndScanController {
     private final SmbNasService smbNasService;
     private final ScanOrchestratorService scanOrchestrator;
     private final AiClientService aiClientService;
+    private final RecordingQueryService queries;
+    private final AudioCacheService audioCache;
 
     public DashboardAndScanController(
             AudioRecordingRepository recordingRepo,
@@ -36,8 +40,12 @@ public class DashboardAndScanController {
             NasSettingsRepository nasSettingsRepo,
             SmbNasService smbNasService,
             ScanOrchestratorService scanOrchestrator,
-            AiClientService aiClientService
+            AiClientService aiClientService,
+            RecordingQueryService queries,
+            AudioCacheService audioCache
     ) {
+        this.queries = queries;
+        this.audioCache = audioCache;
         this.recordingRepo = recordingRepo;
         this.keywordRepo = keywordRepo;
         this.scanJobRepo = scanJobRepo;
@@ -50,28 +58,20 @@ public class DashboardAndScanController {
     @GetMapping("/overview")
     public Map<String, Object> getOverview() {
         Map<String, Object> res = new LinkedHashMap<>();
-        long total = recordingRepo.count();
-        long fraudTotal = recordingRepo.countByFraudDetectedTrue();
-        long keywordAlerts = recordingRepo.countByVerdict("FRAUD_ALERT");
-        long suspectAi = recordingRepo.countByVerdict("SUSPECT_AI");
-        long clean = recordingRepo.countByVerdict("CLEAN");
-        long errors = recordingRepo.countByVerdict("ERROR");
-        long noSpeech = recordingRepo.countByVerdict("NO_SPEECH");
-        long pendingReview = recordingRepo.countByFraudDetectedTrueAndReviewStatus("PENDING");
-        long confirmedFraud = recordingRepo.countByReviewStatus("CONFIRMED_FRAUD");
-        long falsePositives = recordingRepo.countByReviewStatus("FALSE_POSITIVE");
-
-        res.put("totalRecordings", total);
-        res.put("fraudAlertsTotal", fraudTotal);
-        res.put("keywordAlerts", keywordAlerts);
-        res.put("suspectAiAlerts", suspectAi);
-        res.put("cleanRecordings", clean);
-        res.put("errorRecordings", errors);
-        res.put("noSpeechRecordings", noSpeech);
-        res.put("pendingReview", pendingReview);
-        res.put("confirmedFraud", confirmedFraud);
-        res.put("falsePositives", falsePositives);
-        res.put("annotatedDatasetCount", confirmedFraud + falsePositives);
+        Map<String, Long> c = queries.overviewCounts();
+        res.put("totalRecordings", c.get("total"));
+        res.put("fraudAlertsTotal", c.get("fraud"));
+        res.put("keywordAlerts", c.get("keyword_alerts"));
+        res.put("suspectAiAlerts", c.get("suspect_ai"));
+        res.put("toReviewAlerts", c.get("to_review"));
+        res.put("cleanRecordings", c.get("clean"));
+        res.put("errorRecordings", c.get("errors"));
+        res.put("noSpeechRecordings", c.get("no_speech"));
+        res.put("pendingReview", c.get("pending_review"));
+        res.put("confirmedFraud", c.get("confirmed"));
+        res.put("falsePositives", c.get("false_positive"));
+        res.put("transcriptionErrors", c.get("transcription_error"));
+        res.put("annotatedDatasetCount", c.get("confirmed") + c.get("false_positive"));
 
         res.put("keywordsListe1", keywordRepo.countByListName("LISTE_1"));
         res.put("keywordsListe2", keywordRepo.countByListName("LISTE_2"));
@@ -93,6 +93,19 @@ public class DashboardAndScanController {
     @GetMapping("/scans/live")
     public Map<String, Object> liveScan() {
         return scanOrchestrator.liveStatus();
+    }
+
+    /** Stops the running scan cleanly (files already in progress finish). */
+    @PostMapping("/scans/cancel")
+    public ResponseEntity<?> cancelScan() {
+        return scanOrchestrator.requestCancel()
+                ? ResponseEntity.ok(Map.of("cancelling", true))
+                : ResponseEntity.status(409).body(Map.of("error", "Aucun scan en cours."));
+    }
+
+    @PostMapping("/cache/purge")
+    public Map<String, Object> purgeCache() {
+        return audioCache.purge();
     }
 
     @GetMapping("/scans")

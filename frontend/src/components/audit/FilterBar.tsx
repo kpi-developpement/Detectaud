@@ -33,7 +33,7 @@ export default function FilterBar({ search, onSearch, dateFolder, onDateFolder, 
           id="search-recordings"
           type="search"
           className={styles.searchInput}
-          placeholder="Mot, numéro ou nom de fichier — ex. virement, WhatsApp, 0605…"
+          placeholder="Rechercher dans les transcriptions, un numéro ou un fichier…"
           value={search}
           onChange={(e) => onSearch(e.target.value)}
         />
@@ -54,15 +54,21 @@ export default function FilterBar({ search, onSearch, dateFolder, onDateFolder, 
       </label>
       <Select id="filter-verdict" className={styles.select} value={verdict} onChange={(e) => onVerdict(e.target.value)}>
         <option value="ALL">Tous les verdicts</option>
-        <option value="FRAUD">Toutes les alertes</option>
-        <option value="KEYWORD_ALERT">Alertes mots-clés</option>
-        <option value="SUSPECT_AI">Signalés par l&apos;IA</option>
-        <option value="CLEAN">Sans anomalie</option>
-        <option value="NO_SPEECH">Sans parole (sonnerie, silence)</option>
-        <option value="ERROR">Analyses en erreur</option>
-        <option value="CONFIRMED_FRAUD">Fraudes confirmées</option>
-        <option value="FALSE_POSITIVE">Faux positifs</option>
-        <option value="PENDING_REVIEW">À qualifier</option>
+        <optgroup label="Verdict">
+          <option value="FRAUD">Toutes les alertes</option>
+          <option value="KEYWORD_ALERT">Alertes mots-clés</option>
+          <option value="SUSPECT_AI">Signalés par l&apos;IA</option>
+          <option value="TO_REVIEW">À vérifier (signal faible)</option>
+          <option value="CLEAN">Sans anomalie</option>
+          <option value="NO_SPEECH">Sans parole (sonnerie, silence)</option>
+          <option value="ERROR">Analyses en erreur</option>
+        </optgroup>
+        <optgroup label="Qualification">
+          <option value="PENDING_REVIEW">À qualifier</option>
+          <option value="CONFIRMED_FRAUD">Fraudes confirmées</option>
+          <option value="FALSE_POSITIVE">Faux positifs</option>
+          <option value="TRANSCRIPTION_ERROR">Erreurs de transcription</option>
+        </optgroup>
       </Select>
       <label htmlFor="sort-recordings" className="visually-hidden">
         Trier
