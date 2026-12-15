@@ -170,18 +170,97 @@ def decode_audio_to_float32(file_path, sampling_rate: int = TARGET_SAMPLE_RATE):
     return pcm.astype(np.float32) / 32768.0
 
 
+class PreparedAudio:
+    """Decoded, filtered and VAD-cut audio, reusable by several Whisper passes."""
+
+    __slots__ = ("audio", "duration", "speech_chunks", "voiced", "speech_sec", "vad_opts")
+
+    def __init__(self, audio, duration, speech_chunks, voiced, speech_sec, vad_opts):
+        self.audio = audio
+        self.duration = duration
+        self.speech_chunks = speech_chunks
+        self.voiced = voiced
+        self.speech_sec = speech_sec
+        self.vad_opts = vad_opts
+
+
+def _parse_temperatures(raw: str) -> tuple:
+    try:
+        temps = tuple(float(x) for x in raw.replace(";", ",").split(",") if x.strip())
+    except ValueError:
+        temps = ()
+    return temps or (0.0,)
+
+
+_FW_IMPORT_READY = False
+
+
+def _make_faster_whisper_importable() -> None:
+    """faster_whisper.audio does `import av` at module level, but we never use its decoder
+    (we pass numpy arrays). When PyAV is broken (e.g. Windows), a stub lets the import succeed."""
+    global _FW_IMPORT_READY
+    if _FW_IMPORT_READY:
+        return
+    if _av_usable() is None and not getattr(sys.modules.get("av"), "__detectaud_stub__", False):
+        logger.warning("PyAV inutilisable (%s) : décodage via ffmpeg.", _AV_ERROR)
+        for name in [m for m in sys.modules if m == "av" or m.startswith("av.") or m.startswith("faster_whisper")]:
+            sys.modules.pop(name, None)
+        stub = types.ModuleType("av")
+        stub.__detectaud_stub__ = True
+        sys.modules["av"] = stub
+    _FW_IMPORT_READY = True
+
+
+def prepare_audio(source):
+    """Decode -> early rejection -> telephone filter -> VAD. Returns PreparedAudio, or a
+    TranscriptionResult with no text when there is nothing to transcribe."""
+    import numpy as np
+
+    try:
+        audio = decode_audio_to_float32(source)
+    except Exception as exc:
+        raise RuntimeError(f"décodage audio impossible ({type(exc).__name__}: {exc})") from exc
+    duration = round(len(audio) / TARGET_SAMPLE_RATE, 2)
+    lang = settings.DEFAULT_LANGUAGE
+    if len(audio) == 0 or duration < settings.MIN_AUDIO_SEC or rms(audio) < settings.SILENCE_RMS:
+        return TranscriptionResult("", duration, lang, [], speech_sec=0.0)
+    max_len = int(settings.MAX_AUDIO_SEC * TARGET_SAMPLE_RATE)
+    if len(audio) > max_len:
+        logger.warning("Audio de %.0f s tronqué à %.0f s", duration, settings.MAX_AUDIO_SEC)
+        audio = audio[:max_len]
+
+    if settings.AUDIO_PREPROCESS:
+        audio = prepare_telephone_audio(audio)
+
+    # Voice activity detection once: decides NO_SPEECH early and feeds Whisper only the voiced parts
+    _make_faster_whisper_importable()
+    from faster_whisper.vad import VadOptions, collect_chunks, get_speech_timestamps
+
+    vad_opts = VadOptions(threshold=settings.VAD_THRESHOLD, min_silence_duration_ms=500, speech_pad_ms=300)
+    speech_chunks = get_speech_timestamps(audio, vad_opts)
+    speech_sec = round(sum(c["end"] - c["start"] for c in speech_chunks) / TARGET_SAMPLE_RATE, 2)
+    if speech_sec < settings.MIN_SPEECH_SEC:
+        return TranscriptionResult("", duration, lang, [], speech_sec=speech_sec)
+    voiced = np.concatenate(collect_chunks(audio, speech_chunks)[0], axis=0)
+    return PreparedAudio(audio, duration, speech_chunks, voiced, speech_sec, vad_opts)
+
+
 class LocalWhisperTranscriber:
     """
     100% On-Premise Speech-to-Text engine powered by faster-whisper.
     No external cloud API is used; audio never leaves the Kyntus infrastructure.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, model_size: str | None = None, beam_size: int | None = None,
+                 temperatures: tuple | None = None, workers: int | None = None) -> None:
         self._model: Any = None
+        self.beam_size = beam_size or settings.WHISPER_BEAM_SIZE
+        self.temperatures = temperatures or _parse_temperatures(settings.WHISPER_TEMPERATURES)
+        self.workers = workers or settings.WHISPER_NUM_WORKERS
         self._batched: Any = None
         self._lock = threading.Lock()
         self.active_device: str = "cpu"
-        self.model_size: str = settings.WHISPER_MODEL_SIZE
+        self.model_size: str = model_size or settings.WHISPER_MODEL_SIZE
         self.last_error: str | None = None
 
     def _ensure_loaded(self):
@@ -192,15 +271,7 @@ class LocalWhisperTranscriber:
             if self._model is not None:
                 return self._model
 
-            if _av_usable() is None:
-                # faster_whisper.audio does `import av` at module level, but we never use
-                # its decoder (we pass numpy arrays). A stub lets the import succeed.
-                logger.warning("PyAV inutilisable (%s) : décodage via ffmpeg.", _AV_ERROR)
-                for name in [m for m in sys.modules if m == "av" or m.startswith("av.") or m.startswith("faster_whisper")]:
-                    sys.modules.pop(name, None)
-                stub = types.ModuleType("av")
-                stub.__detectaud_stub__ = True
-                sys.modules["av"] = stub
+            _make_faster_whisper_importable()
             try:
                 from faster_whisper import WhisperModel
             except Exception as exc:  # e.g. native DLL blocked by Windows Device Guard
@@ -228,7 +299,7 @@ class LocalWhisperTranscriber:
                 device,
                 compute_type,
             )
-            workers = settings.WHISPER_NUM_WORKERS
+            workers = self.workers
             cpu_threads = settings.WHISPER_CPU_THREADS or max(1, (os.cpu_count() or 4) // workers)
             try:
                 self._model = WhisperModel(
@@ -261,7 +332,7 @@ class LocalWhisperTranscriber:
                     logger.info("Batched inference unavailable (%s)", exc)
             logger.info(
                 "Whisper ready: workers=%d cpu_threads=%d beam=%d batched=%s",
-                workers, cpu_threads, settings.WHISPER_BEAM_SIZE, self._batched is not None,
+                workers, cpu_threads, self.beam_size, self._batched is not None,
             )
 
             self.last_error = None
@@ -270,43 +341,27 @@ class LocalWhisperTranscriber:
     def transcribe_file(self, source) -> "TranscriptionResult":
         """Transcribe a file path or raw bytes. Cheap checks run first so silent / ringing-only
         calls never reach Whisper."""
+        prepared = prepare_audio(source)
+        if isinstance(prepared, TranscriptionResult):
+            return prepared
+        return self.transcribe_prepared(prepared)
+
+    def transcribe_prepared(self, prep: "PreparedAudio") -> "TranscriptionResult":
+        """Whisper on audio already decoded / filtered / VAD-cut (shared by the fast and refine passes)."""
         import numpy as np
 
-        try:
-            audio = decode_audio_to_float32(source)
-        except Exception as exc:
-            raise RuntimeError(f"décodage audio impossible ({type(exc).__name__}: {exc})") from exc
-        duration = round(len(audio) / TARGET_SAMPLE_RATE, 2)
-        lang = settings.DEFAULT_LANGUAGE
-        if len(audio) == 0 or duration < settings.MIN_AUDIO_SEC or rms(audio) < settings.SILENCE_RMS:
-            return TranscriptionResult("", duration, lang, [], speech_sec=0.0)
-        max_len = int(settings.MAX_AUDIO_SEC * TARGET_SAMPLE_RATE)
-        if len(audio) > max_len:
-            logger.warning("Audio de %.0f s tronqué à %.0f s", duration, settings.MAX_AUDIO_SEC)
-            audio = audio[:max_len]
-
-        if settings.AUDIO_PREPROCESS:
-            audio = prepare_telephone_audio(audio)
-
-        # Voice activity detection once: decides NO_SPEECH early and feeds Whisper only the voiced parts
-        from faster_whisper.vad import VadOptions, collect_chunks, get_speech_timestamps
-
-        vad_opts = VadOptions(threshold=settings.VAD_THRESHOLD, min_silence_duration_ms=500, speech_pad_ms=300)
-        speech_chunks = get_speech_timestamps(audio, vad_opts)
-        speech_sec = round(sum(c["end"] - c["start"] for c in speech_chunks) / TARGET_SAMPLE_RATE, 2)
-        if speech_sec < settings.MIN_SPEECH_SEC:
-            return TranscriptionResult("", duration, lang, [], speech_sec=speech_sec)
-        voiced = np.concatenate(collect_chunks(audio, speech_chunks)[0], axis=0)
+        audio, duration, speech_chunks, voiced, speech_sec, vad_opts = (
+            prep.audio, prep.duration, prep.speech_chunks, prep.voiced, prep.speech_sec, prep.vad_opts)
         model = self._ensure_loaded()
 
         common = dict(
             language=settings.DEFAULT_LANGUAGE,
-            beam_size=settings.WHISPER_BEAM_SIZE,
+            beam_size=self.beam_size,
             vad_filter=False,
             condition_on_previous_text=False,
             word_timestamps=settings.WHISPER_WORD_TIMESTAMPS,
             # Anti-hallucination: retry/skip windows that look like noise or loops
-            temperature=(0.0, 0.2, 0.4),
+            temperature=self.temperatures,
             compression_ratio_threshold=2.4,
             log_prob_threshold=-1.0,
             no_speech_threshold=0.6,
@@ -354,8 +409,8 @@ class LocalWhisperTranscriber:
             "model_size": self.model_size,
             "device": self.active_device if self._model else settings.WHISPER_DEVICE,
             "compute_type": settings.WHISPER_COMPUTE_TYPE,
-            "num_workers": settings.WHISPER_NUM_WORKERS,
-            "beam_size": settings.WHISPER_BEAM_SIZE,
+            "num_workers": self.workers,
+            "beam_size": self.beam_size,
             "word_timestamps": settings.WHISPER_WORD_TIMESTAMPS,
             "preprocess": settings.AUDIO_PREPROCESS,
             "batched": self._batched is not None,
@@ -366,3 +421,15 @@ class LocalWhisperTranscriber:
 
 
 transcriber = LocalWhisperTranscriber()
+
+# Accurate model for the second pass (cascade); None when WHISPER_REFINE_MODEL is empty
+refiner = (
+    LocalWhisperTranscriber(
+        model_size=settings.WHISPER_REFINE_MODEL,
+        beam_size=settings.WHISPER_REFINE_BEAM,
+        temperatures=(0.0, 0.2, 0.4, 0.6),
+        workers=settings.WHISPER_REFINE_WORKERS,
+    )
+    if settings.WHISPER_REFINE_MODEL
+    else None
+)

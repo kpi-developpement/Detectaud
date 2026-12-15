@@ -32,6 +32,16 @@ public class AiClientService {
     @Value("${detectaud.ai-service-url:http://localhost:8000}")
     private String aiServiceUrl;
 
+    /**
+     * Extra AI servers for transcription (comma separated). Each audio goes to the least busy one,
+     * so adding a machine (or a GPU box) adds throughput without touching anything else.
+     */
+    @Value("${detectaud.ai-service-urls:}")
+    private String extraAiServiceUrls;
+
+    private volatile List<String> endpoints;
+    private final Map<String, java.util.concurrent.atomic.AtomicInteger> inFlight = new java.util.concurrent.ConcurrentHashMap<>();
+
     /** Separate client for quick calls (status) so they never wait behind a long transcription. */
     private final RestTemplate quickTemplate;
 
@@ -81,7 +91,53 @@ public class AiClientService {
         cachedKeywords = null;
     }
 
+    /** Main URL first, then the extra ones, without duplicates or trailing slashes. */
+    public List<String> transcriptionEndpoints() {
+        List<String> eps = endpoints;
+        if (eps != null) return eps;
+        java.util.LinkedHashSet<String> set = new java.util.LinkedHashSet<>();
+        set.add(aiServiceUrl.trim().replaceAll("/+$", ""));
+        for (String u : (extraAiServiceUrls == null ? "" : extraAiServiceUrls).split("[,;\\s]+")) {
+            if (!u.isBlank()) set.add(u.trim().replaceAll("/+$", ""));
+        }
+        endpoints = List.copyOf(set);
+        return endpoints;
+    }
+
+    /** Endpoints ordered from least to most busy. */
+    private List<String> endpointsByLoad() {
+        List<String> eps = new ArrayList<>(transcriptionEndpoints());
+        eps.sort(java.util.Comparator.comparingInt(e -> inFlight.computeIfAbsent(e, k -> new java.util.concurrent.atomic.AtomicInteger()).get()));
+        return eps;
+    }
+
     public JsonNode analyzeAudioFile(Path audioFilePath) throws Exception {
+        List<String> candidates = endpointsByLoad();
+        IllegalStateException last = null;
+        for (String base : candidates) {
+            var counter = inFlight.computeIfAbsent(base, k -> new java.util.concurrent.atomic.AtomicInteger());
+            counter.incrementAndGet();
+            try {
+                return analyzeAudioFileOn(base, audioFilePath);
+            } catch (AiUnreachableException ex) {
+                // server down: try the next one, the audio is not lost
+                last = ex;
+                log.warn("{} — essai sur le serveur IA suivant", ex.getMessage());
+            } finally {
+                counter.decrementAndGet();
+            }
+        }
+        throw last != null ? last : new IllegalStateException("Aucun service IA configuré.");
+    }
+
+    /** Network failure (not an analysis error): another AI server can take the audio. */
+    static class AiUnreachableException extends IllegalStateException {
+        AiUnreachableException(String msg, Throwable cause) {
+            super(msg, cause);
+        }
+    }
+
+    private JsonNode analyzeAudioFileOn(String base, Path audioFilePath) throws Exception {
         String keywordsJson = objectMapper.writeValueAsString(keywordPayload());
 
         HttpHeaders headers = new HttpHeaders();
@@ -92,7 +148,7 @@ public class AiClientService {
         body.add("keywords_json", keywordsJson);
 
         HttpEntity<MultiValueMap<String, Object>> requestEntity = new HttpEntity<>(body, headers);
-        String endpoint = aiServiceUrl.replaceAll("/+$", "") + "/analyze-audio";
+        String endpoint = base + "/analyze-audio";
 
         ResponseEntity<String> response;
         try {
@@ -108,7 +164,13 @@ public class AiClientService {
             }
             throw new IllegalStateException("Service IA (" + httpEx.getStatusCode().value() + ") : " + detail, httpEx);
         } catch (org.springframework.web.client.ResourceAccessException netEx) {
-            throw new IllegalStateException("Service IA injoignable sur " + aiServiceUrl + " : " + netEx.getMessage(), netEx);
+            if (netEx.getCause() instanceof java.net.SocketTimeoutException
+                    && !(netEx.getCause() instanceof java.net.ConnectException)
+                    && String.valueOf(netEx.getMessage()).contains("Read timed out")) {
+                // the server took the audio but never answered: do not send it again elsewhere
+                throw new IllegalStateException("Service IA " + base + " : pas de réponse (audio trop long ou bloqué)", netEx);
+            }
+            throw new AiUnreachableException("Service IA injoignable sur " + base + " : " + netEx.getMessage(), netEx);
         }
         if (!response.getStatusCode().is2xxSuccessful() || response.getBody() == null) {
             throw new IllegalStateException("FastAPI returned non-200 response: " + response.getStatusCode());
@@ -141,6 +203,7 @@ public class AiClientService {
     public Map<String, Object> fetchAiStatus() {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("aiServiceUrl", aiServiceUrl);
+        out.put("transcriptionServers", transcriptionEndpoints());
         try {
             String endpoint = aiServiceUrl.replaceAll("/+$", "") + "/models/status";
             ResponseEntity<Map> resp = quickTemplate.getForEntity(endpoint, Map.class);

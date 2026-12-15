@@ -70,6 +70,18 @@ class Settings:
     RISK_REVIEW_THRESHOLD: int = int(os.getenv("RISK_REVIEW_THRESHOLD", "40"))
     # Occurrences closer than this (seconds) are merged into one suspicious moment
     MOMENT_GAP_SEC: float = float(os.getenv("MOMENT_GAP_SEC", "15"))
+    # Decoding temperatures of the main pass. "0" alone = fastest (no retries on noisy windows).
+    WHISPER_TEMPERATURES: str = os.getenv("WHISPER_TEMPERATURES", "0,0.2,0.4")
+
+    # --- Cascade: fast model on every call, accurate model only where it matters ---
+    # Model re-transcribing calls the fast pass flagged (e.g. small, medium, large-v3-turbo). Empty = off.
+    WHISPER_REFINE_MODEL: str = os.getenv("WHISPER_REFINE_MODEL", "").strip()
+    WHISPER_REFINE_BEAM: int = max(1, int(os.getenv("WHISPER_REFINE_BEAM", "5")))
+    # Also refine clean calls whose mean word confidence is below this (0 = only flagged calls)
+    REFINE_BELOW_CONFIDENCE: float = float(os.getenv("REFINE_BELOW_CONFIDENCE", "0"))
+    # Parallel refine transcriptions (the accurate model is heavier)
+    WHISPER_REFINE_WORKERS: int = max(1, int(os.getenv("WHISPER_REFINE_WORKERS", "1")))
+
     # GPU only: batched inference (huge speed-up on CUDA). 0 disables.
     WHISPER_BATCH_SIZE: int = int(os.getenv("WHISPER_BATCH_SIZE", "8"))
 

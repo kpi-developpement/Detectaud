@@ -12,7 +12,7 @@ from .config import settings
 from .keyword_engine import get_default_keywords, scan_keywords_in_segments
 from .schemas import AnalyzeTextRequest, FraudAnalysisResponse, KeywordInput
 from .semantic_fraud import analyze_fraud_semantics, camembert_classifier
-from .transcriber import transcriber
+from .transcriber import TranscriptionResult, prepare_audio, refiner, transcriber
 
 logging.basicConfig(
     level=logging.INFO,
@@ -41,6 +41,7 @@ def health() -> dict:
         "status": "UP",
         "service": "detectaud-ai-service",
         "whisper": transcriber.status(),
+        "whisper_refine": refiner.status() if refiner else None,
         "custom_camembert_loaded": camembert_classifier.is_available(),
         "local_ollama_configured": bool(settings.LOCAL_OLLAMA_URL),
         "default_keywords_count": len(get_default_keywords()),
@@ -51,6 +52,7 @@ def health() -> dict:
 def models_status() -> dict:
     return {
         "stt_engine": transcriber.status(),
+        "stt_refine_engine": refiner.status() if refiner else None,
         "semantic_engine": {
             "mode": "100% On-Premise (Zero Cloud API)",
             "french_morphological_matcher": True,
@@ -108,6 +110,16 @@ def analyze_text(req: AnalyzeTextRequest) -> FraudAnalysisResponse:
 # Never accept more transcriptions than Whisper workers: extra requests wait here instead of
 # piling up threads and memory (the backend's own timeout protects it from waiting forever).
 _whisper_slots = asyncio.Semaphore(settings.WHISPER_NUM_WORKERS)
+_refine_slots = asyncio.Semaphore(settings.WHISPER_REFINE_WORKERS)
+
+
+def _needs_refine(verdict: str, confidence) -> bool:
+    """Cascade: the accurate model re-listens to flagged calls (and, optionally, unsure clean ones)."""
+    if refiner is None:
+        return False
+    if verdict in ("FRAUD_ALERT", "SUSPECT_AI", "TO_REVIEW"):
+        return True
+    return bool(settings.REFINE_BELOW_CONFIDENCE and confidence is not None and confidence < settings.REFINE_BELOW_CONFIDENCE)
 
 
 @app.post("/analyze-audio", response_model=FraudAnalysisResponse)
@@ -129,7 +141,9 @@ async def analyze_audio(
     started = time.perf_counter()
     async with _whisper_slots:
         try:
-            result = await run_in_threadpool(transcriber.transcribe_file, content)
+            prepared = await run_in_threadpool(prepare_audio, content)
+            result = prepared if isinstance(prepared, TranscriptionResult) else await run_in_threadpool(
+                transcriber.transcribe_prepared, prepared)
         except Exception as exc:
             logger.exception("Transcription failed for '%s'", file.filename)
             raise HTTPException(status_code=500, detail=f"Transcription impossible ({type(exc).__name__}): {exc}") from exc
@@ -149,16 +163,26 @@ async def analyze_audio(
             speech_sec=result.speech_sec,
         )
 
-    resp = await run_in_threadpool(
-        _build_response,
-        result.transcript,
-        result.language,
-        result.duration_sec,
-        result.segments,
-        parsed_keywords,
-        result.speech_sec,
-        result.confidence,
-    )
+    def build(r):
+        return _build_response(r.transcript, r.language, r.duration_sec, r.segments, parsed_keywords, r.speech_sec, r.confidence)
+
+    resp = await run_in_threadpool(build, result)
+
+    if _needs_refine(resp.verdict, result.confidence):
+        first = f"{resp.verdict} {resp.risk_score}"
+        try:
+            async with _refine_slots:
+                refined = await run_in_threadpool(refiner.transcribe_prepared, prepared)
+            if refined.transcript.strip():
+                resp = await run_in_threadpool(build, refined)
+                result = refined
+            resp.engine_used = f"{resp.engine_used} + whisper-{refiner.model_size} (2e passe)"
+            logger.info("'%s' : 2e passe %s -> %s %d/100", file.filename, first, resp.verdict, resp.risk_score)
+        except Exception:
+            # the fast-pass result stays valid
+            logger.exception("2e passe impossible pour '%s'", file.filename)
+        took = time.perf_counter() - started
+
     logger.info("'%s' : %s %d/100 (%.0f s audio, %.1f s voix) en %.1f s",
                 file.filename, resp.verdict, resp.risk_score, result.duration_sec, result.speech_sec or 0, took)
     return resp
