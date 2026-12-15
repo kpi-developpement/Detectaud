@@ -1,19 +1,19 @@
 # Project: Detectaud
-_llm_extractor v3.0 · 2026-12-15 10:45 · 26 files · ~12,972 tokens_
+_llm_extractor v3.0 · 2026-12-15 13:01 · 28 files · ~12,329 tokens_
 
 > **How to read:** comments and import/using/package lines are stripped; files marked `[sig]` show signatures only: `{ … }` / `...` = body omitted; `[omitted]` = exists in the project but left out (token budget); `***` = redacted secret.
 
 ## Overview
 **Stack:** FastAPI, Python, Next.js 16, React 19, Three.js, R3F, TypeScript, Framer Motion, GSAP
-**Files:** tsx 34, css 29, java 18, py 9, ts 8, md 6, yaml 3, dockerfile 3, text 2, xml 2, json 2, bash 1, js 1
+**Files:** tsx 34, css 29, java 22, py 13, ts 8, md 6, yaml 3, dockerfile 3, text 2, xml 2, json 2, bash 1, js 1
 **Manifests:**
 - `ai-service/requirements.txt` — deps: fastapi, uvicorn, python-multipart, python-dotenv, pydantic, numpy, av, imageio-ffmpeg, ctranslate2, faster-whisper, httpx
 - `frontend/package.json` — scripts: dev=`next dev` | build=`next build` | start=`next start` | lint=`eslint` · deps: @react-three/fiber@9.8.2, framer-motion@15.0.2, geist@1.10.0, gsap@3.15.1, next@16.5.1, react@19.3.1, react-dom@19.3.1, three@0.187.0 · devDeps: @types/node, @types/react, @types/react-dom, @types/three, eslint, eslint-config-next, typescript
 
 ### API endpoints
-- **DashboardAndScanController**: GET /api/overview (getOverview) · GET /api/scans/live (liveScan) · GET /api/scans (listScans) · POST /api/scans/trigger (triggerScan) · GET /api/nas/settings (getNasSettings) · PUT /api/nas/settings (updateNasSettings) · POST /api/nas/test (testNasConnection) · GET /api/nas/folders (listNasFolders) · GET /api/ai/status (getAiStatus)
+- **DashboardAndScanController**: GET /api/overview (getOverview) · GET /api/scans/live (liveScan) · POST /api/scans/cancel (cancelScan) · POST /api/cache/purge (purgeCache) · GET /api/scans (listScans) · POST /api/scans/trigger (triggerScan) · GET /api/nas/settings (getNasSettings) · PUT /api/nas/settings (updateNasSettings) · POST /api/nas/test (testNasConnection) · GET /api/nas/folders (listNasFolders) · GET /api/ai/status (getAiStatus)
 - **KeywordController**: GET /api/keywords (listAll) · POST /api/keywords (createKeyword) · POST /api/keywords/bulk (bulkAddKeywords) · PATCH /api/keywords/{id} (updateKeyword) · DELETE /api/keywords/{id} (deleteKeyword)
-- **RecordingsController**: GET /api/recordings (listRecordings) · GET /api/recordings/folder-stats (folderStats) · POST /api/recordings/{id}/reanalyze (reanalyze) · GET /api/recordings/{id} (getRecording) · GET /api/recordings/{id}/audio (streamAudio) · PATCH /api/recordings/{id}/review (reviewRecording) · POST /api/recordings/upload (uploadAndAnalyze) · POST /api/recordings/re-evaluate (reEvaluateTranscripts) · GET /api/dataset/export.jsonl (exportAnnotatedDatasetJsonl)
+- **RecordingsController**: GET /api/recordings (listRecordings) · GET /api/recordings/folder-stats (folderStats) · POST /api/recordings/{id}/reanalyze (reanalyze) · GET /api/recordings/{id} (getRecording) · GET /api/recordings/{id}/audio (streamAudio) · PATCH /api/recordings/{id}/review (reviewRecording) · POST /api/recordings/upload (uploadAndAnalyze) · POST /api/recordings/re-evaluate (reEvaluateTranscripts) · GET /api/recordings/re-evaluate/status (reEvaluationStatus) · GET /api/dataset/export.jsonl (exportAnnotatedDatasetJsonl)
 - **ai-service/app/main.py**: GET /health · GET /models/status · POST /analyze-text · POST /analyze-audio
 
 ### Front routes
@@ -21,7 +21,7 @@ _llm_extractor v3.0 · 2026-12-15 10:45 · 26 files · ~12,972 tokens_
 - api: `/api/[...path] [GET,POST,PUT,PATCH,DELETE]`
 
 ### Data models
-KeywordInput, TranscriptSegment, KeywordMatchOut, SemanticSignalOut, FraudAnalysisResponse, AnalyzeTextRequest, KeywordRule, NasSettingsEntity, ScanJob
+KeywordInput, TranscriptWord, TranscriptSegment, KeywordMatchOut, SemanticSignalOut, FraudAnalysisResponse, AnalyzeTextRequest, KeywordRule, NasSettingsEntity, ScanJob
 
 ## Structure
 ```
@@ -30,12 +30,14 @@ Detectaud/
   ai-service/
     app/
       __init__.py
+      audio_prep.py [sig]
       config.py
       main.py [sig]
       schemas.py
-      semantic_fraud.py [sig]
-      transcriber.py [sig]
       keyword_engine.py [omitted]
+      semantic_fraud.py [omitted]
+      transcriber.py [omitted]
+    tests/ (3 files omitted)
     training/
       train_camembert_fraud.py [sig]
     Dockerfile
@@ -50,14 +52,18 @@ Detectaud/
           KeywordController.java [sig]
           RecordingsController.java [sig]
         model/
-          AudioRecording.java [sig]
           KeywordRule.java [sig]
           NasSettingsEntity.java [sig]
           ScanJob.java [sig]
+          AudioRecording.java [omitted]
         repository/ (4 files omitted)
         service/
           AiClientService.java [sig]
+          AudioCacheService.java [sig]
+          DatabaseMaintenance.java [sig]
           LiveScanTracker.java [sig]
+          RecordingEnricher.java [sig]
+          RecordingQueryService.java [sig]
           ScanOrchestratorService.java [omitted]
           SmbNasService.java [omitted]
         DetectaudApplication.java
@@ -212,6 +218,36 @@ httpx>=0.28.1
 
 ```
 
+### ai-service/app/audio_prep.py · signatures only
+```py
+"""Light audio preparation for compressed 8 kHz telephone recordings.
+
+Everything is vectorised numpy (FFT band-pass), so a 7-minute call costs a few
+hundred milliseconds — negligible next to Whisper.
+"""
+import numpy as np
+
+SR = 16000
+
+LOW_STOP_HZ = 65.0
+LOW_HZ = 120.0
+HIGH_HZ = 3800.0
+TARGET_RMS = 0.08
+MAX_GAIN = 20.0
+
+def telephone_bandpass(audio: np.ndarray, sr: int = SR) -> np.ndarray:
+    ...
+
+def normalize_loudness(audio: np.ndarray) -> np.ndarray:
+    ...
+
+def prepare_telephone_audio(audio: np.ndarray, sr: int = SR) -> np.ndarray:
+    ...
+
+def rms(audio: np.ndarray) -> float:
+    ...
+```
+
 ### ai-service/app/config.py
 ```py
 import os
@@ -244,12 +280,28 @@ class Settings:
     WHISPER_NUM_WORKERS: int = max(1, int(os.getenv("WHISPER_NUM_WORKERS", "3")))
     WHISPER_CPU_THREADS: int = int(os.getenv("WHISPER_CPU_THREADS", "0"))
     WHISPER_BEAM_SIZE: int = max(1, int(os.getenv("WHISPER_BEAM_SIZE", "2")))
-    WHISPER_HOTWORDS: str = os.getenv(
-        "WHISPER_HOTWORDS",
-        "Kyntus, Orange, SFR, Bouygues, Free, fibre, box, Livebox, technicien, intervention, raccordement, partenaire",
+    WHISPER_HOTWORDS: str = os.getenv("WHISPER_HOTWORDS") or (
+        "Kyntus, Orange, SFR, Bouygues, Free, Freebox, Livebox, Bbox, fibre, PTO, boîtier, ONT, box, "
+        "technicien, intervention sur site, raccordement, partenaire d'Orange, rendez-vous, débit"
     )
+    WHISPER_INITIAL_PROMPT: str = os.getenv("WHISPER_INITIAL_PROMPT") or (
+        "Appel téléphonique professionnel entre un technicien fibre Kyntus, partenaire d'Orange, et un client ou "
+        "un collègue : intervention sur site, prise optique PTO, Freebox, Livebox, boîtier, raccordement."
+    )
+    WHISPER_WORD_TIMESTAMPS: bool = os.getenv("WHISPER_WORD_TIMESTAMPS", "true").lower() in ("1", "true", "yes")
+
     MIN_AUDIO_SEC: float = float(os.getenv("MIN_AUDIO_SEC", "1.5"))
     SILENCE_RMS: float = float(os.getenv("SILENCE_RMS", "0.003"))
+    MIN_SPEECH_SEC: float = float(os.getenv("MIN_SPEECH_SEC", "1.2"))
+    VAD_THRESHOLD: float = float(os.getenv("VAD_THRESHOLD", "0.5"))
+    MAX_AUDIO_SEC: float = float(os.getenv("MAX_AUDIO_SEC", "3600"))
+    AUDIO_PREPROCESS: bool = os.getenv("AUDIO_PREPROCESS", "true").lower() in ("1", "true", "yes")
+
+    LOW_CONFIDENCE: float = float(os.getenv("LOW_CONFIDENCE", "0.55"))
+    MEDIUM_CONFIDENCE: float = float(os.getenv("MEDIUM_CONFIDENCE", "0.75"))
+    RISK_ALERT_THRESHOLD: int = int(os.getenv("RISK_ALERT_THRESHOLD", "70"))
+    RISK_REVIEW_THRESHOLD: int = int(os.getenv("RISK_REVIEW_THRESHOLD", "40"))
+    MOMENT_GAP_SEC: float = float(os.getenv("MOMENT_GAP_SEC", "15"))
     WHISPER_BATCH_SIZE: int = int(os.getenv("WHISPER_BATCH_SIZE", "8"))
 
     CUSTOM_CAMEMBERT_MODEL_DIR: str = _resolve_dir(
@@ -258,16 +310,17 @@ class Settings:
 
     LOCAL_OLLAMA_URL: str = os.getenv("LOCAL_OLLAMA_URL", "").strip()
     LOCAL_OLLAMA_MODEL: str = os.getenv("LOCAL_OLLAMA_MODEL", "qwen2.5:3b").strip()
+    LOCAL_OLLAMA_TIMEOUT_SEC: float = float(os.getenv("LOCAL_OLLAMA_TIMEOUT_SEC", "25"))
 
 settings = Settings()
 ```
 
 ### ai-service/app/main.py · signatures only
 ```py
+import asyncio
 import json
 import logging
-import os
-import tempfile
+import time
 from typing import List, Optional
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
@@ -308,9 +361,14 @@ def health() -> dict:
 def models_status() -> dict:
     ...
 
+def _build_response(transcript, language, duration_sec, segments, keywords, speech_sec=None, confidence=None) -> FraudAnalysisResponse:
+    ...
+
 @app.post("/analyze-text", response_model=FraudAnalysisResponse)
 def analyze_text(req: AnalyzeTextRequest) -> FraudAnalysisResponse:
     ...
+
+_whisper_slots = asyncio.Semaphore(settings.WHISPER_NUM_WORKERS)
 
 @app.post("/analyze-audio", response_model=FraudAnalysisResponse)
 async def analyze_audio(
@@ -330,10 +388,19 @@ class KeywordInput(BaseModel):
     list_name: str = "LISTE_1"
     active: bool = True
 
+class TranscriptWord(BaseModel):
+    """One recognised word. Compact keys keep the stored JSON small."""
+
+    w: str
+    s: float
+    e: float
+    p: float
+
 class TranscriptSegment(BaseModel):
     start_sec: float
     end_sec: float
     text: str
+    words: Optional[List[TranscriptWord]] = None
 
 class KeywordMatchOut(BaseModel):
     keyword: str
@@ -343,6 +410,13 @@ class KeywordMatchOut(BaseModel):
     timestamp_sec: float
     end_timestamp_sec: float
     context_snippet: str
+    confidence: Optional[float] = None
+    tier: str = "MEDIUM"
+    assessment: str = "SUSPECT"
+    reason: str = ""
+    weight: float = 1.0
+    occurrences: int = 1
+    moment_id: int = 0
 
 class SemanticSignalOut(BaseModel):
     category: str
@@ -367,188 +441,15 @@ class FraudAnalysisResponse(BaseModel):
     semantic_signals: List[SemanticSignalOut] = Field(default_factory=list)
     ai_explanation: str = ""
     potential_false_positive_hint: bool = False
-    engine_used: str = "local-hybrid-fr-v1"
+    engine_used: str = "local-hybrid-fr-v2"
+    transcript_confidence: Optional[float] = None
+    speech_sec: Optional[float] = None
+    llm_review: Optional[str] = None
 
 class AnalyzeTextRequest(BaseModel):
     transcript: str
     keywords: Optional[List[KeywordInput]] = None
     segments: Optional[List[TranscriptSegment]] = None
-```
-
-### ai-service/app/semantic_fraud.py · signatures only
-```py
-import json
-import logging
-import os
-import re
-from typing import List, Optional, Tuple
-
-import httpx
-
-from .config import settings
-from .keyword_engine import strip_accents
-from .schemas import KeywordMatchOut, SemanticSignalOut, TranscriptSegment
-
-logger = logging.getLogger("detectaud.semantic")
-
-CODED_FRAUD_PATTERNS: List[Tuple[str, str, str, float]] = [
-    (
-        "TRANSACTION_OCCULTE",
-        "Paiement hors circuit officiel (espèces / main à la main)",
-        r"\b(de la main a la main|en especes|sous la table|petit billet|sans facture|hors facture|hors facturation|sans passer par (la boite|kyntus|le bureau|la societe)|entre nous deux)\b",
-        0.92,
-    ),
-    (
-        "TRANSACTION_OCCULTE",
-        "Proposition chiffrée contre intervention ou validation",
-        r"\b(\d{2,4}\s*(euros?|€|balles|dirhams?|dh))\b.{0,55}\b(valide|passe|dossier|priorite|aujourd'hui|tout de suite|directement|sans trace)\b",
-        0.86,
-    ),
-    (
-        "CANAL_PRIVE",
-        "Migration vers ligne personnelle / hors enregistrement",
-        r"\b(mon zero six|ton zero six|mon 06|ton 06|mon 07|ton 07|numero personnel|ligne perso|appelle[- ]moi en direct|pas sur cette ligne|ligne est enregistree|appel enregistre)\b",
-        0.89,
-    ),
-    (
-        "DISSIMULATION",
-        "Dissimulation ou manipulation de dossier / trace",
-        r"\b(sans laisser de trace|personne ne saura|ni vu ni connu|ne dis rien au superviseur|change la date|modifie le rapport|faux compte[- ]rendu)\b",
-        0.93,
-    ),
-    (
-        "ARRANGEMENT_ILLICITE",
-        "Arrangement ou contrepartie implicite",
-        r"\b(on peut s'entendre|je fais passer ton dossier avant|tu me dois une|renvoi d'ascenseur|petit coup de pouce contre)\b",
-        0.84,
-    ),
-]
-
-KEYWORD_TYPOLOGY_MAP = {
-    "TRANSACTION_OCCULTE": {
-        "virement", "argent", "cash", "commission", "pourboire", "rib",
-        "contrepartie", "cadeau", "liquide", "recharge", "dedommager",
-        "compenser", "retribuer", "recompenser", "regale", "virer",
-    },
-    "CANAL_PRIVE": {
-        "whatsapp", "perso", "prive", "facebook", "tinder", "raccroche",
-        "ailleurs", "masque", "indicatif", "bip", "pseudo",
-    },
-    "DISSIMULATION": {
-        "discret", "secret", "efface", "supprime", "trace", "couvrir",
-        "antidater", "falsifier", "simuler", "reutiliser", "balancer", "coincer",
-    },
-    "ARRANGEMENT_ILLICITE": {
-        "arrange", "arrangement", "depanne", "faveur", "geste", "deal",
-        "ascenseur", "gagnant", "negocier", "motiver", "soigner", "convenu",
-        "promis", "habitue", "previens", "privilegie", "exclusivite", "reserve",
-    },
-}
-
-AMBIGUOUS_SINGLETON_WORDS = {"facturation", "photo", "profil", "reserve", "depanne"}
-BENIGN_ADMIN_CONTEXT_RE = re.compile(
-    r"\b(service facturation|service client|ticket|boitier|fibre|prise optique|support technique|facture mensuelle|espace client|dossier technique)\b"
-)
-
-class LocalCustomCamembertClassifier:
-    """
-    Loads a locally fine-tuned CamemBERT fraud classifier from disk if trained by Kyntus
-    via `training/train_camembert_fraud.py`. 100% offline, zero external API calls.
-    """
-
-    def __init__(self) -> None:
-        ...
-
-    def predict(self, text: str) -> Optional[Tuple[bool, float]]:
-        ...
-
-    def is_available(self) -> bool:
-        ...
-
-camembert_classifier = LocalCustomCamembertClassifier()
-
-def _query_local_ollama(transcript: str) -> Optional[Tuple[int, str]]:
-    """Optional connector to a 100% local Ollama container on the internal network."""
-    ...
-
-def analyze_fraud_semantics(
-    transcript: str,
-    keyword_matches: List[KeywordMatchOut],
-    segments: Optional[List[TranscriptSegment]] = None,
-) -> dict:
-    ...
-
-CATEGORY_LABELS_FR = {
-    "TRANSACTION_OCCULTE": "transaction financière ou gratification hors circuit",
-    "CANAL_PRIVE": "bascule vers un canal de communication privé non tracé",
-    "DISSIMULATION": "tentative de dissimulation ou manipulation de trace",
-    "ARRANGEMENT_ILLICITE": "arrangement personnel ou favoritisme",
-}
-
-def _build_explanation(
-    keyword_matches: List[KeywordMatchOut],
-    categories: List[str],
-    signals: List[SemanticSignalOut],
-    potential_fp_hint: bool,
-    ollama_explanation: str,
-    verdict: str,
-) -> str:
-    ...
-```
-
-### ai-service/app/transcriber.py · signatures only
-```py
-import logging
-import os
-import shutil
-import subprocess
-import sys
-import threading
-import types
-from typing import Any, List, Tuple
-
-from .config import settings
-from .schemas import TranscriptSegment
-
-logger = logging.getLogger("detectaud.transcriber")
-
-TARGET_SAMPLE_RATE = 16000
-
-_AV_ERROR: str | None = None
-
-def _av_usable():
-    """Return the PyAV module, or None when its native DLLs cannot be loaded."""
-    ...
-
-def _ffmpeg_exe() -> str | None:
-    ...
-
-def _decode_with_ffmpeg(file_path: str, sampling_rate: int):
-    ...
-
-def decode_audio_to_float32(file_path: str, sampling_rate: int = TARGET_SAMPLE_RATE):
-    """Decode any audio file (wav/mp3/m4a/ogg/...) into a mono float32 numpy array at 16 kHz."""
-    ...
-
-class LocalWhisperTranscriber:
-    """
-    100% On-Premise Speech-to-Text engine powered by faster-whisper.
-    No external cloud API is used; audio never leaves the Kyntus infrastructure.
-    """
-
-    def __init__(self) -> None:
-        ...
-
-    def _ensure_loaded(self):
-        ...
-
-    def transcribe_file(self, file_path: str) -> Tuple[str, float, str, List[TranscriptSegment]]:
-        ...
-
-    def status(self) -> dict:
-        ...
-
-transcriber = LocalWhisperTranscriber()
 ```
 
 ### ai-service/training/train_camembert_fraud.py · signatures only
@@ -629,6 +530,8 @@ public class DashboardAndScanController {
     private final SmbNasService smbNasService;
     private final ScanOrchestratorService scanOrchestrator;
     private final AiClientService aiClientService;
+    private final RecordingQueryService queries;
+    private final AudioCacheService audioCache;
 
     public DashboardAndScanController(
             AudioRecordingRepository recordingRepo,
@@ -637,7 +540,9 @@ public class DashboardAndScanController {
             NasSettingsRepository nasSettingsRepo,
             SmbNasService smbNasService,
             ScanOrchestratorService scanOrchestrator,
-            AiClientService aiClientService
+            AiClientService aiClientService,
+            RecordingQueryService queries,
+            AudioCacheService audioCache
     ) { … }
 
     @GetMapping("/overview")
@@ -645,6 +550,12 @@ public class DashboardAndScanController {
 
     @GetMapping("/scans/live")
     public Map<String, Object> liveScan() { … }
+
+    @PostMapping("/scans/cancel")
+    public ResponseEntity<?> cancelScan() { … }
+
+    @PostMapping("/cache/purge")
+    public Map<String, Object> purgeCache() { … }
 
     @GetMapping("/scans")
     public List<ScanJob> listScans() { … }
@@ -678,8 +589,9 @@ public class DashboardAndScanController {
 public class KeywordController {
 
     private final KeywordRuleRepository keywordRepo;
+    private final com.kyntus.detectaud.service.AiClientService aiClient;
 
-    public KeywordController(KeywordRuleRepository keywordRepo) { … }
+    public KeywordController(KeywordRuleRepository keywordRepo, com.kyntus.detectaud.service.AiClientService aiClient) { … }
 
     @GetMapping
     public List<KeywordRule> listAll() { … }
@@ -707,20 +619,26 @@ public class RecordingsController {
     private final AudioRecordingRepository recordingRepo;
     private final ScanOrchestratorService scanOrchestrator;
     private final ObjectMapper objectMapper;
+    private final RecordingQueryService queries;
+    private final AudioCacheService audioCache;
 
     public RecordingsController(
             AudioRecordingRepository recordingRepo,
             ScanOrchestratorService scanOrchestrator,
-            ObjectMapper objectMapper
+            ObjectMapper objectMapper,
+            RecordingQueryService queries,
+            AudioCacheService audioCache
     ) { … }
 
     @GetMapping("/recordings")
-    public List<AudioRecording> listRecordings(
+    public Map<String, Object> listRecordings(
             @RequestParam(required = false) String filter,
             @RequestParam(required = false) String dateFolder,
             @RequestParam(required = false) String search,
             @RequestParam(required = false, defaultValue = "false") boolean hideNoSpeech,
-            @RequestParam(required = false, defaultValue = "risk") String sort
+            @RequestParam(required = false, defaultValue = "risk") String sort,
+            @RequestParam(required = false, defaultValue = "0") int page,
+            @RequestParam(required = false, defaultValue = "50") int size
     ) { … }
 
     @GetMapping("/recordings/folder-stats")
@@ -750,215 +668,11 @@ public class RecordingsController {
     @PostMapping("/recordings/re-evaluate")
     public ResponseEntity<?> reEvaluateTranscripts() { … }
 
+    @GetMapping("/recordings/re-evaluate/status")
+    public Map<String, Object> reEvaluationStatus() { … }
+
     @GetMapping("/dataset/export.jsonl")
     public ResponseEntity<byte[]> exportAnnotatedDatasetJsonl() throws Exception { … }
-}
-```
-
-### backend/src/main/java/com/kyntus/detectaud/model/AudioRecording.java · signatures only
-```java
-@Entity
-@Table(name = "audio_recordings", indexes = {
-        @Index(name = "idx_rec_date_folder", columnList = "dateFolder"),
-        @Index(name = "idx_rec_verdict", columnList = "verdict"),
-        @Index(name = "idx_rec_fraud", columnList = "fraudDetected"),
-        @Index(name = "idx_rec_review", columnList = "reviewStatus"),
-        @Index(name = "idx_rec_analyzed_at", columnList = "analyzedAt")
-})
-public class AudioRecording {
-
-    @Id
-    @GeneratedValue(strategy = GenerationType.IDENTITY)
-    private Long id;
-
-    @Column(nullable = false, length = 260)
-    private String fileName;
-
-    @Column(nullable = false, length = 64)
-    private String dateFolder;
-
-    @Column(nullable = false, unique = true, length = 700)
-    private String remotePath;
-
-    @Column(length = 700)
-    private String localCachePath;
-
-    @Column(nullable = false, length = 32)
-    private String sourceType;
-
-    private Long fileSizeBytes;
-
-    private Instant fileLastModified;
-
-    private Double durationSec;
-
-    @Column(columnDefinition = "TEXT")
-    private String transcript;
-
-    @Column(columnDefinition = "TEXT")
-    private String segmentsJson;
-
-    @Column(nullable = false, length = 32)
-    private String verdict;
-
-    @Column(nullable = false)
-    private boolean fraudDetected;
-
-    @Column(nullable = false)
-    private int riskScore;
-
-    @Column(nullable = false)
-    private int semanticScore;
-
-    @Column(nullable = false)
-    private int matchedListe1Count;
-
-    @Column(nullable = false)
-    private int matchedListe2Count;
-
-    @Column(columnDefinition = "TEXT")
-    private String matchedKeywordsSummary;
-
-    @Column(columnDefinition = "TEXT")
-    private String matchesJson;
-
-    @Column(columnDefinition = "TEXT")
-    private String semanticCategoriesJson;
-
-    @Column(columnDefinition = "TEXT")
-    private String semanticSignalsJson;
-
-    @Column(columnDefinition = "TEXT")
-    private String aiExplanation;
-
-    @Column(nullable = false)
-    private boolean potentialFalsePositiveHint;
-
-    @Column(length = 128)
-    private String engineUsed;
-
-    @Column(nullable = false, length = 32)
-    private String reviewStatus = "PENDING";
-
-    @Column(columnDefinition = "TEXT")
-    private String reviewerNote;
-
-    private Instant reviewedAt;
-
-    @Column(nullable = false)
-    private Instant analyzedAt = Instant.now();
-
-    public Long getId() { … }
-
-    public void setId(Long id) { … }
-
-    public String getFileName() { … }
-
-    public void setFileName(String fileName) { … }
-
-    public String getDateFolder() { … }
-
-    public void setDateFolder(String dateFolder) { … }
-
-    public String getRemotePath() { … }
-
-    public void setRemotePath(String remotePath) { … }
-
-    public String getLocalCachePath() { … }
-
-    public void setLocalCachePath(String localCachePath) { … }
-
-    public String getSourceType() { … }
-
-    public void setSourceType(String sourceType) { … }
-
-    public Long getFileSizeBytes() { … }
-
-    public void setFileSizeBytes(Long fileSizeBytes) { … }
-
-    public Instant getFileLastModified() { … }
-
-    public void setFileLastModified(Instant fileLastModified) { … }
-
-    public Double getDurationSec() { … }
-
-    public void setDurationSec(Double durationSec) { … }
-
-    public String getTranscript() { … }
-
-    public void setTranscript(String transcript) { … }
-
-    public String getSegmentsJson() { … }
-
-    public void setSegmentsJson(String segmentsJson) { … }
-
-    public String getVerdict() { … }
-
-    public void setVerdict(String verdict) { … }
-
-    public boolean isFraudDetected() { … }
-
-    public void setFraudDetected(boolean fraudDetected) { … }
-
-    public int getRiskScore() { … }
-
-    public void setRiskScore(int riskScore) { … }
-
-    public int getSemanticScore() { … }
-
-    public void setSemanticScore(int semanticScore) { … }
-
-    public int getMatchedListe1Count() { … }
-
-    public void setMatchedListe1Count(int matchedListe1Count) { … }
-
-    public int getMatchedListe2Count() { … }
-
-    public void setMatchedListe2Count(int matchedListe2Count) { … }
-
-    public String getMatchedKeywordsSummary() { … }
-
-    public void setMatchedKeywordsSummary(String matchedKeywordsSummary) { … }
-
-    public String getMatchesJson() { … }
-
-    public void setMatchesJson(String matchesJson) { … }
-
-    public String getSemanticCategoriesJson() { … }
-
-    public void setSemanticCategoriesJson(String semanticCategoriesJson) { … }
-
-    public String getSemanticSignalsJson() { … }
-
-    public void setSemanticSignalsJson(String semanticSignalsJson) { … }
-
-    public String getAiExplanation() { … }
-
-    public void setAiExplanation(String aiExplanation) { … }
-
-    public boolean isPotentialFalsePositiveHint() { … }
-
-    public void setPotentialFalsePositiveHint(boolean potentialFalsePositiveHint) { … }
-
-    public String getEngineUsed() { … }
-
-    public void setEngineUsed(String engineUsed) { … }
-
-    public String getReviewStatus() { … }
-
-    public void setReviewStatus(String reviewStatus) { … }
-
-    public String getReviewerNote() { … }
-
-    public void setReviewerNote(String reviewerNote) { … }
-
-    public Instant getReviewedAt() { … }
-
-    public void setReviewedAt(Instant reviewedAt) { … }
-
-    public Instant getAnalyzedAt() { … }
-
-    public void setAnalyzedAt(Instant analyzedAt) { … }
 }
 ```
 
@@ -1231,13 +945,85 @@ public class AiClientService {
     @Value("${detectaud.ai-service-url:http://localhost:8000}")
     private String aiServiceUrl;
 
-    public AiClientService(KeywordRuleRepository keywordRepo, ObjectMapper objectMapper) { … }
+    private final RestTemplate quickTemplate;
+
+    private volatile List<Map<String, Object>> cachedKeywords;
+    private volatile long cachedKeywordsAt;
+
+    public AiClientService(
+            KeywordRuleRepository keywordRepo,
+            ObjectMapper objectMapper,
+            @Value("${detectaud.ai.connect-timeout-sec:5}") int connectTimeoutSec,
+            @Value("${detectaud.ai.read-timeout-sec:900}") int readTimeoutSec
+    ) { … }
+
+    private List<Map<String, Object>> keywordPayload() { … }
+
+    public void invalidateKeywords() { … }
 
     public JsonNode analyzeAudioFile(Path audioFilePath) throws Exception { … }
 
     public JsonNode reAnalyzeTranscript(String transcript, String segmentsJson) throws Exception { … }
 
     public Map<String, Object> fetchAiStatus() { … }
+}
+```
+
+### backend/src/main/java/com/kyntus/detectaud/service/AudioCacheService.java · signatures only
+```java
+@Service
+public class AudioCacheService {
+
+    private static final Logger log = LoggerFactory.getLogger(AudioCacheService.class);
+
+    private final RecordingQueryService queries;
+    private final AudioRecordingRepository repo;
+    private final SmbNasService smbNasService;
+
+    @Value("${detectaud.cache.clean-days:7}")
+    private int cleanDays;
+
+    @Value("${detectaud.cache.alert-days:0}")
+    private int alertDays;
+
+    @Value("${detectaud.cache.max-gb:0}")
+    private double maxGb;
+
+    public AudioCacheService(RecordingQueryService queries, AudioRecordingRepository repo, SmbNasService smbNasService) { … }
+
+    @Scheduled(cron = "${detectaud.cache.purge-cron:0 40 3 * * *}")
+    public void scheduledPurge() { … }
+
+    public synchronized Map<String, Object> purge() { … }
+
+    public Path ensureLocal(AudioRecording rec) throws Exception { … }
+}
+```
+
+### backend/src/main/java/com/kyntus/detectaud/service/DatabaseMaintenance.java · signatures only
+```java
+@Component
+public class DatabaseMaintenance {
+
+    private static final Logger log = LoggerFactory.getLogger(DatabaseMaintenance.class);
+
+    private static final List<String> DDL = List.of(
+            "CREATE INDEX IF NOT EXISTS idx_rec_fts ON audio_recordings USING gin (to_tsvector('french', coalesce(transcript, '')))",
+            "CREATE INDEX IF NOT EXISTS idx_rec_risk_order ON audio_recordings (fraud_detected DESC, risk_score DESC, analyzed_at DESC)",
+            "CREATE INDEX IF NOT EXISTS idx_rec_folder_verdict ON audio_recordings (date_folder, verdict)",
+            "CREATE INDEX IF NOT EXISTS idx_rec_cached ON audio_recordings (analyzed_at) WHERE local_cache_path IS NOT NULL"
+    );
+
+    private final JdbcTemplate jdbc;
+    private final AudioRecordingRepository repo;
+    private final ObjectMapper mapper;
+
+    public DatabaseMaintenance(JdbcTemplate jdbc, AudioRecordingRepository repo, ObjectMapper mapper) { … }
+
+    @EventListener(ApplicationReadyEvent.class)
+    public void onReady() { … }
+
+    private void backfill() { … }
 }
 ```
 
@@ -1285,6 +1071,65 @@ public class LiveScanTracker {
                                     String verdict, int risk, Double durationSec, boolean fraud) { … }
 
     public synchronized Map<String, Object> snapshot(boolean running) { … }
+}
+```
+
+### backend/src/main/java/com/kyntus/detectaud/service/RecordingEnricher.java · signatures only
+```java
+public final class RecordingEnricher {
+
+    private static final Pattern CALL_NAME = Pattern.compile(
+            "^_?(\\+?\\d{2,15})_(\\+?\\d{2,15})_(\\d{4}-\\d{2}-\\d{2}-\\d{2}-\\d{2}-\\d{2})");
+    private static final DateTimeFormatter CALL_TS = DateTimeFormatter.ofPattern("yyyy-MM-dd-HH-mm-ss");
+
+    private RecordingEnricher() { … }
+
+    public static void parseCallMetadata(AudioRecording rec, ZoneId zone) { … }
+
+    public static boolean counts(JsonNode match) { … }
+
+    public static String keywordSummary(JsonNode matches) { … }
+
+    public static String alertSummary(String verdict, JsonNode matches, JsonNode signals, String explanation) { … }
+
+    public static void refreshDerived(AudioRecording rec, ObjectMapper mapper) { … }
+
+    private static String clock(double sec) { … }
+
+    private static String truncate(String s, int max) { … }
+}
+```
+
+### backend/src/main/java/com/kyntus/detectaud/service/RecordingQueryService.java · signatures only
+```java
+@Service
+public class RecordingQueryService {
+
+    public record Query(String filter, String dateFolder, String search, boolean hideNoSpeech,
+                        String sort, int page, int size) {}
+
+    private static final String COLUMNS = """
+            id, file_name, date_folder, duration_sec, verdict, fraud_detected, risk_score,
+            matched_keywords_summary, alert_summary, review_status, analyzed_at, caller_number,
+            callee_number, call_started_at, transcript_confidence, llm_review,
+            potential_false_positive_hint, source_type, LEFT(transcript, 220) AS excerpt
+            """;
+
+    private final NamedParameterJdbcTemplate jdbc;
+
+    public RecordingQueryService(NamedParameterJdbcTemplate jdbc) { … }
+
+    public Map<String, Object> list(Query q) { … }
+
+    private static Map<String, Object> row(ResultSet rs) throws SQLException { … }
+
+    private static String iso(Timestamp t) { … }
+
+    public Map<String, Long> overviewCounts() { … }
+
+    public List<Object[]> cachedFilesForPurge(int cleanDays, int alertDays) { … }
+
+    public void clearCachePath(long id) { … }
 }
 ```
 
@@ -1418,4 +1263,4 @@ Bibliothèques : `three` + `@react-three/fiber` (fond), `gsap` (entrée et compt
 Toutes les animations respectent `prefers-reduced-motion`.
 ```
 ## Not included
-- omitted (budget): 92 files — see `[omitted]` in Structure
+- omitted (budget): 98 files — see `[omitted]` in Structure
