@@ -37,6 +37,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 
 @Service
 public class ScanOrchestratorService {
@@ -68,6 +69,10 @@ public class ScanOrchestratorService {
     private String audioCacheDir;
 
     /** Audios processed at the same time (download + AI). Match WHISPER_NUM_WORKERS on the AI side. */
+    /** How long a scan waits for the AI service / NAS to come back before stopping. */
+    @Value("${detectaud.scan.outage-max-minutes:30}")
+    private int outageMaxMinutes;
+
     @Value("${detectaud.scan.parallelism:3}")
     private int scanParallelism;
 
@@ -147,6 +152,23 @@ public class ScanOrchestratorService {
     }
 
     public ScanJob startScanJob(String triggerType, String targetDateFolder, boolean forceReanalyze) {
+        if (scanInProgress.get()) {
+            throw new IllegalStateException("Un scan est déjà en cours d'exécution.");
+        }
+        // Without a transcription server every file would be recorded as an error in a second
+        if (!aiClientService.anyServerUp()) {
+            String msg = "Service IA injoignable (" + String.join(", ", aiClientService.transcriptionEndpoints())
+                    + ") : scan non lancé. Vérifiez « docker compose ps » / les logs du service IA, puis relancez.";
+            ScanJob refused = new ScanJob();
+            refused.setTriggerType(triggerType);
+            refused.setTargetDateFolder(targetDateFolder == null || targetDateFolder.isBlank() ? "ALL" : targetDateFolder.trim());
+            refused.setStatus("FAILED");
+            refused.setStartedAt(Instant.now());
+            refused.setFinishedAt(Instant.now());
+            refused.setMessage(msg);
+            scanJobRepo.save(refused);
+            throw new IllegalStateException(msg);
+        }
         if (!scanInProgress.compareAndSet(false, true)) {
             throw new IllegalStateException("Un scan est déjà en cours d'exécution.");
         }
@@ -187,6 +209,12 @@ public class ScanOrchestratorService {
         AtomicInteger analyzed = new AtomicInteger();
         AtomicInteger failed = new AtomicInteger();
         AtomicInteger fraud = new AtomicInteger();
+        AtomicInteger postponed = new AtomicInteger();
+        // Outage handling: AI service or NAS down -> pause and retry, never "ERROR" on every file
+        AtomicLong outageSince = new AtomicLong();
+        AtomicReference<String> outageNote = new AtomicReference<>();
+        AtomicReference<String> abortReason = new AtomicReference<>();
+        long outageMaxMs = Math.max(1, outageMaxMinutes) * 60_000L;
         AtomicLong lastSave = new AtomicLong();
         String sourceUsed = "?";
 
@@ -221,7 +249,10 @@ public class ScanOrchestratorService {
                     job.setNewlyAnalyzed(analyzed.get());
                     job.setFraudFound(fraud.get());
                     int todo = discovered.get() - skipped.get();
-                    job.setMessage(String.format("%s — %d/%d nouveaux audios analysés (%d déjà traités, %d erreur(s), %d alerte(s) fraude).",
+                    String pause = outageNote.get();
+                    if (pause != null) {
+                        job.setMessage(pause);
+                    } else job.setMessage(String.format("%s — %d/%d nouveaux audios analysés (%d déjà traités, %d erreur(s), %d alerte(s) fraude).",
                             note, analyzed.get(), todo, skipped.get(), failed.get(), fraud.get()));
                     scanJobRepo.save(job);
                 }
@@ -285,7 +316,45 @@ public class ScanOrchestratorService {
                         }
                         live.begin(item.remotePath(), item.fileName(), item.dateFolder(), item.fileSizeBytes());
                         try {
-                            AudioRecording rec = processOne(session, item);
+                            AudioRecording rec = null;
+                            long waitMs = 15_000;
+                            while (!cancelRequested.get()) {
+                                try {
+                                    rec = processOne(session, item);
+                                    if (outageSince.getAndSet(0) != 0) {
+                                        outageNote.set(null);
+                                        live.paused(null);
+                                        log.info("Scan #{} : service rétabli, reprise.", jobId);
+                                    }
+                                    break;
+                                } catch (ServiceDownException down) {
+                                    long now = System.currentTimeMillis();
+                                    outageSince.compareAndSet(0, now);
+                                    long downFor = now - outageSince.get();
+                                    if (downFor > outageMaxMs) {
+                                        if (abortReason.compareAndSet(null, down.getMessage())) {
+                                            log.error("Scan #{} arrêté : {} depuis {} min.", jobId, down.getMessage(), downFor / 60_000);
+                                            cancelRequested.set(true);
+                                        }
+                                        break;
+                                    }
+                                    String pauseNote = String.format("%s — scan en pause, nouvel essai automatique (panne depuis %d min, arrêt après %d min).",
+                                            down.getMessage(), downFor / 60_000, outageMaxMinutes);
+                                    if (!pauseNote.equals(outageNote.getAndSet(pauseNote))) {
+                                        log.warn("Scan #{} : {}", jobId, down.getMessage());
+                                    }
+                                    live.paused(pauseNote);
+                                    progress.run();
+                                    for (long t = 0; t < waitMs && !cancelRequested.get(); t += 1000) Thread.sleep(1000);
+                                    waitMs = Math.min(60_000, waitMs * 2);
+                                }
+                            }
+                            if (rec == null) {
+                                // given up because of the outage or a stop: not an error, the next scan takes it
+                                postponed.incrementAndGet();
+                                live.abandon(item.remotePath());
+                                return;
+                            }
                             if (rec.isFraudDetected()) fraud.incrementAndGet();
                             analyzed.incrementAndGet();
                             live.finish(item.remotePath(), rec.getId(), item.fileName(), item.dateFolder(),
@@ -305,17 +374,23 @@ public class ScanOrchestratorService {
             workers.shutdown();
             workers.awaitTermination(7, TimeUnit.DAYS);
             boolean cancelled = cancelRequested.get();
+            String aborted = abortReason.get();
+            live.paused(null);
 
             synchronized (job) {
                 job.setTotalDiscovered(discovered.get());
                 job.setSkippedExisting(skipped.get());
                 job.setNewlyAnalyzed(analyzed.get());
                 job.setFraudFound(fraud.get());
-                job.setStatus(cancelled ? "CANCELLED" : "COMPLETED");
+                job.setStatus(aborted != null ? "FAILED" : cancelled ? "CANCELLED" : "COMPLETED");
                 job.setFinishedAt(Instant.now());
+                String head = aborted != null
+                        ? "Scan arrêté : " + aborted + " (panne de plus de " + outageMaxMinutes + " min)"
+                        : cancelled ? "Scan annulé" : "Scan terminé";
                 job.setMessage(String.format(
-                        "%s (%s) : %d analysé(s), %d ignoré(s) (déjà scannés), %d erreur(s), %d alerte(s) fraude détectée(s).",
-                        cancelled ? "Scan annulé" : "Scan terminé", sourceUsed, analyzed.get(), skipped.get(), failed.get(), fraud.get()));
+                        "%s (%s) : %d analysé(s), %d ignoré(s) (déjà scannés), %d erreur(s), %d alerte(s) fraude détectée(s)%s.",
+                        head, sourceUsed, analyzed.get(), skipped.get(), failed.get(), fraud.get(),
+                        postponed.get() > 0 ? ", " + postponed.get() + " appel(s) non traités, repris au prochain scan" : ""));
                 scanJobRepo.save(job);
             }
         } catch (Exception ex) {
@@ -369,6 +444,9 @@ public class ScanOrchestratorService {
             fillFileInfo(rec, item, cachedAudio);
             populateRecordingFromAiJson(rec, aiResult);
             return recordingRepo.save(rec);
+        } catch (ServiceDownException down) {
+            // outage, not a bad file: nothing is recorded, the caller pauses and retries
+            throw down;
         } catch (Exception fileEx) {
             log.error("Failed analyzing audio {}: {}", item.remotePath(), fileEx.getMessage());
             AudioRecording errRec = existingOpt.orElseGet(AudioRecording::new);
@@ -408,6 +486,9 @@ public class ScanOrchestratorService {
         try {
             JsonNode aiResult = aiClientService.analyzeAudioFile(audio);
             populateRecordingFromAiJson(rec, aiResult);
+        } catch (ServiceDownException down) {
+            // the previous result stays: the service is down, the audio is not at fault
+            throw down;
         } catch (Exception ex) {
             rec.setVerdict("ERROR");
             rec.setFraudDetected(false);

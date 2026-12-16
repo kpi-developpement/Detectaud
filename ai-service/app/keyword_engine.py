@@ -301,6 +301,27 @@ def _token_matches_keyword(norm_token: str, norm_kw: str) -> Optional[str]:
     return None
 
 
+_PHONETIC_RULES = [
+    (r"ph", "f"), (r"qu", "k"), (r"gu(?=[eiy])", "g"), (r"c(?=[eiy])", "s"), (r"ck", "k"), (r"[cq]", "k"),
+    (r"x", "ks"), (r"z", "s"), (r"w", "v"), (r"y", "i"), (r"h", ""),
+    (r"(.)\1+", r"\1"),
+    (r"eau|au", "o"), (r"ou", "u"), (r"(ai|ei)", "e"), (r"[stdxp]+$", ""), (r"(er|ez|et)$", "e"),
+    (r"(an|am|en|em)(?![aeiouyAOE])", "A"), (r"(on|om)(?![aeiouyAOE])", "O"), (r"(ain|ein|in|im|un)(?![aeiouyAOE])", "E"),
+    (r"e$", ""),
+]
+
+
+def phonetic_key(norm: str) -> str:
+    """Rough French sound key: words Whisper confuses on phone audio ("arnac" / "arnaque")
+    share it. Vowels are dropped after the first letter, nasal sounds are kept."""
+    k = norm.lower()
+    for rx, rep in _PHONETIC_RULES:
+        k = re.sub(rx, rep, k)
+    if not k:
+        return ""
+    return k[0] + re.sub(r"[aeiou]", "", k[1:])
+
+
 class _Token:
     __slots__ = ("raw", "norm", "start", "end", "prob", "seg")
 
@@ -431,12 +452,34 @@ def scan_keywords_in_segments(
             )
         )
 
+    # Sound-alike matching, only for words Whisper itself was unsure about and only for long
+    # keywords (short ones would collide with ordinary words)
+    phonetic_rules = []
+    for term, norm_kw, list_name in single_rules:
+        key = phonetic_key(norm_kw)
+        if len(norm_kw) >= 6 and len(key) >= 4:
+            phonetic_rules.append((term, norm_kw, list_name, key))
+    low = settings.LOW_CONFIDENCE
+
     for i, tok in enumerate(tokens):
+        hit = False
         for term, norm_kw, list_name in single_rules:
             m_type = _token_matches_keyword(tok.norm, norm_kw)
             if m_type:
                 add(term, norm_kw, list_name, m_type, i, i + 1)
+                hit = True
                 break
+        if not hit and phonetic_rules and tok.prob is not None and tok.prob < low and len(tok.norm) >= 4:
+            key = phonetic_key(tok.norm)
+            for term, norm_kw, list_name, kw_key in phonetic_rules:
+                if key == kw_key:
+                    add(term, norm_kw, list_name, "PHONETIC", i, i + 1)
+                    m = raw[-1]
+                    if m.assessment in ("SUSPECT", "LOW_CONFIDENCE"):
+                        m.assessment = "LOW_CONFIDENCE"
+                        m.weight = min(m.weight, 0.45)
+                        m.reason = f"entendu « {tok.raw} », proche de « {term} » (mot mal entendu, à écouter)"
+                    break
         for term, parts, list_name in multi_rules:
             n = len(parts)
             if i + n <= len(tokens) and all(tokens[i + k].norm == parts[k] for k in range(n)):

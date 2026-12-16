@@ -33,7 +33,7 @@ export const HELP = {
         <li><b>À vérifier</b> : signal faible ou mot suspect peu sûr. À écouter avant de décider.</li>
         <li><b>RAS</b> : rien à signaler.</li>
         <li><b>Sans parole</b> : sonnerie, messagerie vide ou silence. Pas transcrit.</li>
-        <li><b>Erreur</b> : l&apos;analyse a échoué (audio illisible, service IA arrêté). Bouton « Ré-analyser ».</li>
+        <li><b>Erreur</b> : l&apos;analyse de ce fichier a échoué (audio illisible, fichier verrouillé…). Bouton « Ré-analyser », ou « Relancer les erreurs » pour tous.</li>
       </ul>
     ),
   },
@@ -47,6 +47,7 @@ export const HELP = {
           <li><b>Moyenne</b> (60 à 79 %) : quelques mots peuvent être faux.</li>
           <li><b>Faible</b> (moins de 60 %) : son mauvais, accent ou bruit. Des mots sont sûrement mal écrits : écoutez l&apos;audio avant de croire le texte.</li>
         </ul>
+        <p>Les mots métier souvent mal entendus sont corrigés automatiquement (ex. « Ufi » → wifi, « Quintos » → Kyntus).</p>
         <p>Ex. « Transcription faible · 56 % » sur un appel « À vérifier » : la détection vient peut-être d&apos;un mot mal entendu.</p>
       </>
     ),
@@ -62,6 +63,7 @@ export const HELP = {
           <li><b>« IA · … »</b> (violet) : l&apos;IA a reconnu une tournure suspecte sans mot-clé exact. Le texte dit quel type de fraude elle soupçonne.</li>
           <li><b>×2, ×3</b> : le mot revient plusieurs fois dans le passage (compté une seule fois).</li>
           <li><b>incertain</b> : le mot a peut-être été mal entendu. Il compte moins dans le score.</li>
+          <li><b>« entendu X, proche de Y »</b> : Whisper n&apos;était pas sûr du mot X, qui se prononce comme le mot-clé Y. Signalé faiblement : écoutez le passage.</li>
         </ul>
       </>
     ),
@@ -170,6 +172,7 @@ export const HELP = {
         <li><b>Restant</b> : temps estimé avant la fin, au débit actuel.</li>
         <li><b>En cours maintenant</b> : appels en train d&apos;être transcrits ; le chiffre à droite = secondes depuis le début.</li>
         <li><b>Derniers résultats</b> : le badge est le verdict, le chiffre à droite est le score de risque.</li>
+        <li><b>En pause</b> : le service IA ou le NAS ne répond plus. Le scan attend et réessaie tout seul, sans compter d&apos;erreurs ; il s&apos;arrête après 30 min de panne et les appels restants sont repris au scan suivant.</li>
       </ul>
     ),
   },

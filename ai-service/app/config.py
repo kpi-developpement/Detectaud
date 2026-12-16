@@ -38,14 +38,16 @@ class Settings:
     WHISPER_BEAM_SIZE: int = max(1, int(os.getenv("WHISPER_BEAM_SIZE", "2")))
     # Vocabulary Whisper is biased towards on EVERY 30 s window (company, operators, field jargon).
     WHISPER_HOTWORDS: str = os.getenv("WHISPER_HOTWORDS") or (
-        "Kyntus, Orange, SFR, Bouygues, Free, Freebox, Livebox, Bbox, fibre, PTO, boîtier, ONT, box, "
+        "Kyntus, Orange, SFR, Bouygues, Free, Freebox, Livebox, Bbox, wifi, fibre, PTO, boîtier, ONT, box, "
         "technicien, intervention sur site, raccordement, partenaire d'Orange, rendez-vous, débit"
     )
     # Context sentence given to Whisper for the first window (style + domain).
     WHISPER_INITIAL_PROMPT: str = os.getenv("WHISPER_INITIAL_PROMPT") or (
         "Appel téléphonique professionnel entre un technicien fibre Kyntus, partenaire d'Orange, et un client ou "
-        "un collègue : intervention sur site, prise optique PTO, Freebox, Livebox, boîtier, raccordement."
+        "un collègue : intervention sur site, prise optique PTO, Freebox, Livebox, wifi, boîtier, raccordement."
     )
+    # Extra corrections of misheard business words: "heard=>written; heard 2=>written 2" (see text_fixes.py)
+    TRANSCRIPT_FIXES: str = os.getenv("TRANSCRIPT_FIXES", "")
     # Word-level timestamps + probabilities (precise markers, confidence-weighted scoring). ~10-15 % slower.
     WHISPER_WORD_TIMESTAMPS: bool = os.getenv("WHISPER_WORD_TIMESTAMPS", "true").lower() in ("1", "true", "yes")
 

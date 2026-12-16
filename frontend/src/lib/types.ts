@@ -217,6 +217,8 @@ export interface LiveScan {
   jobId: number | null;
   startedAt: string | null;
   currentFolder: string | null;
+  /** Set while the scan waits for the AI service / NAS to come back. */
+  paused?: string | null;
   inFlight: { fileName: string; dateFolder: string; sizeBytes: number; startedAt: string }[];
   folders: LiveFolderProgress[];
   recent: {

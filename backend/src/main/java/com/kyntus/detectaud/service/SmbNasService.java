@@ -264,14 +264,29 @@ public class SmbNasService {
                 Files.copy(item.localSourcePath(), target, StandardCopyOption.REPLACE_EXISTING);
                 return target;
             }
-            SmbHandle h = borrow();
+            SmbHandle h;
+            try {
+                h = borrow();
+            } catch (IOException ex) {
+                throw new ServiceDownException("NAS", "NAS injoignable : " + describe(ex), ex);
+            }
             boolean ok = false;
             try {
                 copyFromShare(h.share, item, target);
                 ok = true;
                 return target;
             } catch (RuntimeException ex) {
-                throw new IOException("Téléchargement SMB échoué : " + describe(ex), ex);
+                String why = describe(ex);
+                if (isFileLevelError(why)) {
+                    throw new IOException("Téléchargement SMB échoué : " + why, ex);
+                }
+                // connection dropped / timed out: the NAS is the problem, not this file
+                throw new ServiceDownException("NAS", "Connexion NAS perdue : " + why, ex);
+            } catch (IOException ex) {
+                if (String.valueOf(ex.getMessage()).contains("No space left")) {
+                    throw new ServiceDownException("Disque", "Disque du serveur plein (cache audio)", ex);
+                }
+                throw ex;
             } finally {
                 giveBack(h, ok);
             }
@@ -741,6 +756,17 @@ public class SmbNasService {
     }
 
     /** Unwraps smbj's nested Transport/Execution exceptions into a readable root cause. */
+    /** Errors that concern one file (missing, locked, being written) rather than the connection. */
+    static boolean isFileLevelError(String description) {
+        if (description == null) return false;
+        for (String status : new String[]{"STATUS_OBJECT_NAME_NOT_FOUND", "STATUS_OBJECT_PATH_NOT_FOUND",
+                "STATUS_SHARING_VIOLATION", "STATUS_FILE_IS_A_DIRECTORY", "STATUS_DELETE_PENDING",
+                "STATUS_END_OF_FILE", "STATUS_ACCESS_DENIED", "STATUS_FILE_CLOSED", "STATUS_NO_SUCH_FILE"}) {
+            if (description.contains(status)) return true;
+        }
+        return false;
+    }
+
     private static String describe(Throwable t) {
         Throwable root = t;
         while (root.getCause() != null && root.getCause() != root) root = root.getCause();

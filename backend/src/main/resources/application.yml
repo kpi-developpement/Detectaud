@@ -38,6 +38,8 @@ detectaud:
     parallelism: ${SCAN_PARALLELISM:3}
     # Smaller files are ringing / hang-ups: NO_SPEECH without download nor AI
     min-audio-bytes: ${SCAN_MIN_AUDIO_BYTES:3000}
+    # AI service / NAS down: the scan pauses and retries; it stops after this many minutes
+    outage-max-minutes: ${SCAN_OUTAGE_MAX_MIN:30}
   ai:
     connect-timeout-sec: ${AI_CONNECT_TIMEOUT_SEC:5}
     # Upper bound for one transcription (a corrupted file can never block a worker)
