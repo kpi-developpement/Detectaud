@@ -1,11 +1,11 @@
 # Project: Detectaud
-_llm_extractor v3.0 · 2026-12-16 13:21 · 31 files · ~13,657 tokens_
+_llm_extractor v3.0 · 2026-12-16 14:05 · 32 files · ~14,224 tokens_
 
 > **How to read:** comments and import/using/package lines are stripped; files marked `[sig]` show signatures only: `{ … }` / `...` = body omitted; `[omitted]` = exists in the project but left out (token budget); `***` = redacted secret.
 
 ## Overview
 **Stack:** FastAPI, Python, Next.js 16, React 19, Three.js, R3F, TypeScript, Framer Motion, GSAP
-**Files:** tsx 41, css 33, java 24, py 16, ts 12, md 6, yaml 4, dockerfile 4, text 2, xml 2, json 2, bash 1, js 1
+**Files:** tsx 43, css 33, java 24, py 16, ts 12, md 6, yaml 4, dockerfile 4, text 2, xml 2, json 2, bash 1, js 1
 **Manifests:**
 - `ai-service/requirements.txt` — deps: fastapi, uvicorn, python-multipart, python-dotenv, pydantic, numpy, av, imageio-ffmpeg, ctranslate2, faster-whisper, httpx
 - `frontend/package.json` — scripts: dev=`next dev` | build=`next build` | start=`next start` | lint=`eslint` · deps: @react-three/fiber@9.8.2, framer-motion@15.0.2, geist@1.10.0, gsap@3.15.1, next@16.5.1, react@19.3.1, react-dom@19.3.1, three@0.187.0 · devDeps: @types/node, @types/react, @types/react-dom, @types/three, eslint, eslint-config-next, typescript
@@ -60,6 +60,7 @@ Detectaud/
           AudioRecording.java [omitted]
         repository/ (4 files omitted)
         service/
+          AiClientService.java [sig]
           AudioCacheService.java [sig]
           DatabaseMaintenance.java [sig]
           LiveScanTracker.java [sig]
@@ -67,7 +68,6 @@ Detectaud/
           RecordingEnricher.java [sig]
           RecordingQueryService.java [sig]
           ServiceDownException.java [sig]
-          AiClientService.java [omitted]
           ScanOrchestratorService.java [omitted]
           SmbNasService.java [omitted]
         DetectaudApplication.java
@@ -89,7 +89,7 @@ Detectaud/
         animation/ (5 files omitted)
         app/ (2 files omitted)
         audit/ (12 files omitted)
-        auth/ (4 files omitted)
+        auth/ (6 files omitted)
         background/ (3 files omitted)
         folders/ (4 files omitted)
         help/ (4 files omitted)
@@ -1059,6 +1059,64 @@ public class ScanJob {
 }
 ```
 
+### backend/src/main/java/com/kyntus/detectaud/service/AiClientService.java · signatures only
+```java
+@Service
+public class AiClientService {
+
+    private static final Logger log = LoggerFactory.getLogger(AiClientService.class);
+
+    private final KeywordRuleRepository keywordRepo;
+    private final ObjectMapper objectMapper;
+    private final RestTemplate restTemplate;
+
+    @Value("${detectaud.ai-service-url:http://localhost:8000}")
+    private String aiServiceUrl;
+
+    @Value("${detectaud.ai-service-urls:}")
+    private String extraAiServiceUrls;
+
+    private volatile List<String> endpoints;
+    private final Map<String, java.util.concurrent.atomic.AtomicInteger> inFlight = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private final RestTemplate quickTemplate;
+
+    private volatile List<Map<String, Object>> cachedKeywords;
+    private volatile long cachedKeywordsAt;
+
+    public AiClientService(
+            KeywordRuleRepository keywordRepo,
+            ObjectMapper objectMapper,
+            @Value("${detectaud.ai.connect-timeout-sec:5}") int connectTimeoutSec,
+            @Value("${detectaud.ai.read-timeout-sec:900}") int readTimeoutSec
+    ) { … }
+
+    private List<Map<String, Object>> keywordPayload() { … }
+
+    public void invalidateKeywords() { … }
+
+    public List<String> transcriptionEndpoints() { … }
+
+    private List<String> endpointsByLoad() { … }
+
+    public JsonNode analyzeAudioFile(Path audioFilePath) throws Exception { … }
+
+    public boolean anyServerUp() { … }
+
+    static boolean isServiceSideFailure(int status, String detail) { … }
+
+    static class AiUnreachableException extends IllegalStateException {
+        AiUnreachableException(String msg, Throwable cause) { … }
+    }
+
+    private JsonNode analyzeAudioFileOn(String base, Path audioFilePath) throws Exception { … }
+
+    public JsonNode reAnalyzeTranscript(String transcript, String segmentsJson) throws Exception { … }
+
+    public Map<String, Object> fetchAiStatus() { … }
+}
+```
+
 ### backend/src/main/java/com/kyntus/detectaud/service/AudioCacheService.java · signatures only
 ```java
 @Service
@@ -1396,4 +1454,4 @@ Bibliothèques : `three` + `@react-three/fiber` (fond), `gsap` (entrée et compt
 Toutes les animations respectent `prefers-reduced-motion`.
 ```
 ## Not included
-- omitted (budget): 117 files — see `[omitted]` in Structure
+- omitted (budget): 118 files — see `[omitted]` in Structure
