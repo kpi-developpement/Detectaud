@@ -1,11 +1,11 @@
 # Project: Detectaud
-_llm_extractor v3.0 · 2026-12-15 15:36 · 29 files · ~13,098 tokens_
+_llm_extractor v3.0 · 2026-12-16 11:05 · 31 files · ~13,908 tokens_
 
 > **How to read:** comments and import/using/package lines are stripped; files marked `[sig]` show signatures only: `{ … }` / `...` = body omitted; `[omitted]` = exists in the project but left out (token budget); `***` = redacted secret.
 
 ## Overview
 **Stack:** FastAPI, Python, Next.js 16, React 19, Three.js, R3F, TypeScript, Framer Motion, GSAP
-**Files:** tsx 38, css 31, java 23, py 14, ts 8, md 6, yaml 3, dockerfile 3, text 2, xml 2, json 2, bash 1, js 1
+**Files:** tsx 38, css 31, java 24, py 16, ts 8, md 6, yaml 3, dockerfile 3, text 2, xml 2, json 2, bash 1, js 1
 **Manifests:**
 - `ai-service/requirements.txt` — deps: fastapi, uvicorn, python-multipart, python-dotenv, pydantic, numpy, av, imageio-ffmpeg, ctranslate2, faster-whisper, httpx
 - `frontend/package.json` — scripts: dev=`next dev` | build=`next build` | start=`next start` | lint=`eslint` · deps: @react-three/fiber@9.8.2, framer-motion@15.0.2, geist@1.10.0, gsap@3.15.1, next@16.5.1, react@19.3.1, react-dom@19.3.1, three@0.187.0 · devDeps: @types/node, @types/react, @types/react-dom, @types/three, eslint, eslint-config-next, typescript
@@ -34,10 +34,11 @@ Detectaud/
       config.py
       main.py [sig]
       schemas.py
+      text_fixes.py [sig]
       keyword_engine.py [omitted]
       semantic_fraud.py [omitted]
       transcriber.py [omitted]
-    tests/ (4 files omitted)
+    tests/ (5 files omitted)
     training/
       train_camembert_fraud.py [sig]
     Dockerfile
@@ -65,6 +66,7 @@ Detectaud/
           RecordingCleanupService.java [sig]
           RecordingEnricher.java [sig]
           RecordingQueryService.java [sig]
+          ServiceDownException.java [sig]
           ScanOrchestratorService.java [omitted]
           SmbNasService.java [omitted]
         DetectaudApplication.java
@@ -283,13 +285,14 @@ class Settings:
     WHISPER_CPU_THREADS: int = int(os.getenv("WHISPER_CPU_THREADS", "0"))
     WHISPER_BEAM_SIZE: int = max(1, int(os.getenv("WHISPER_BEAM_SIZE", "2")))
     WHISPER_HOTWORDS: str = os.getenv("WHISPER_HOTWORDS") or (
-        "Kyntus, Orange, SFR, Bouygues, Free, Freebox, Livebox, Bbox, fibre, PTO, boîtier, ONT, box, "
+        "Kyntus, Orange, SFR, Bouygues, Free, Freebox, Livebox, Bbox, wifi, fibre, PTO, boîtier, ONT, box, "
         "technicien, intervention sur site, raccordement, partenaire d'Orange, rendez-vous, débit"
     )
     WHISPER_INITIAL_PROMPT: str = os.getenv("WHISPER_INITIAL_PROMPT") or (
         "Appel téléphonique professionnel entre un technicien fibre Kyntus, partenaire d'Orange, et un client ou "
-        "un collègue : intervention sur site, prise optique PTO, Freebox, Livebox, boîtier, raccordement."
+        "un collègue : intervention sur site, prise optique PTO, Freebox, Livebox, wifi, boîtier, raccordement."
     )
+    TRANSCRIPT_FIXES: str = os.getenv("TRANSCRIPT_FIXES", "")
     WHISPER_WORD_TIMESTAMPS: bool = os.getenv("WHISPER_WORD_TIMESTAMPS", "true").lower() in ("1", "true", "yes")
 
     MIN_AUDIO_SEC: float = float(os.getenv("MIN_AUDIO_SEC", "1.5"))
@@ -340,6 +343,7 @@ from .config import settings
 from .keyword_engine import get_default_keywords, scan_keywords_in_segments
 from .schemas import AnalyzeTextRequest, FraudAnalysisResponse, KeywordInput
 from .semantic_fraud import analyze_fraud_semantics, camembert_classifier
+from .text_fixes import fix_segments, fix_text
 from .transcriber import TranscriptionResult, prepare_audio, refiner, transcriber
 
 logging.basicConfig(
@@ -464,6 +468,80 @@ class AnalyzeTextRequest(BaseModel):
     transcript: str
     keywords: Optional[List[KeywordInput]] = None
     segments: Optional[List[TranscriptSegment]] = None
+```
+
+### ai-service/app/text_fixes.py · signatures only
+```py
+"""
+Corrections of business words Whisper regularly mishears on telephone audio
+("Ufi" -> "wifi", "Quintos" -> "Kyntus", "live box" -> "Livebox"...).
+
+Applied to the transcript BEFORE keyword scanning, so detections, highlights and the text the
+auditor reads all use the corrected words. Word timings are kept: a corrected sequence of words
+becomes one word spanning them.
+
+Extra corrections: TRANSCRIPT_FIXES="mot entendu=>mot correct; autre variante=>mot correct".
+Only add sequences that can never be a real word in these calls.
+"""
+import re
+from typing import Dict, List, Optional, Tuple
+
+from .keyword_engine import strip_accents
+from .schemas import TranscriptSegment, TranscriptWord
+
+DEFAULT_FIXES: Dict[str, str] = {
+    "ufi": "wifi",
+    "uifi": "wifi",
+    "ouifi": "wifi",
+    "oui fi": "wifi",
+    "wi fi": "wifi",
+    "wifis": "wifi",
+    "quintos": "Kyntus",
+    "quintus": "Kyntus",
+    "kintus": "Kyntus",
+    "kintos": "Kyntus",
+    "kyntous": "Kyntus",
+    "kentus": "Kyntus",
+    "quentus": "Kyntus",
+    "kin tus": "Kyntus",
+    "live box": "Livebox",
+    "lif box": "Livebox",
+    "live boxe": "Livebox",
+    "free box": "Freebox",
+    "fri box": "Freebox",
+    "b box": "Bbox",
+    "bebox": "Bbox",
+    "p t o": "PTO",
+    "pt o": "PTO",
+}
+
+_WORD_RE = re.compile(r"[A-Za-zÀ-ÖØ-öø-ÿ0-9]+")
+_TRAIL_RE = re.compile(r"[^\wÀ-ÖØ-öø-ÿ]+$")
+
+def _norm_word(w: str) -> str:
+    ...
+
+def _load() -> List[Tuple[List[str], str]]:
+    ...
+
+_RULES: Optional[List[Tuple[List[str], str]]] = None
+
+def rules() -> List[Tuple[List[str], str]]:
+    ...
+
+def _match_at(norms: List[str], i: int) -> Optional[Tuple[int, str]]:
+    ...
+
+def fix_words(words: List[TranscriptWord]) -> Tuple[List[TranscriptWord], int]:
+    ...
+
+def fix_text(text: str) -> Tuple[str, int]:
+    """Same corrections on plain text (segments stored without words)."""
+    ...
+
+def fix_segments(segments: List[TranscriptSegment]) -> int:
+    """Corrects the segments in place; returns how many corrections were made."""
+    ...
 ```
 
 ### ai-service/training/train_camembert_fraud.py · signatures only
@@ -992,6 +1070,10 @@ public class AiClientService {
 
     public JsonNode analyzeAudioFile(Path audioFilePath) throws Exception { … }
 
+    public boolean anyServerUp() { … }
+
+    static boolean isServiceSideFailure(int status, String detail) { … }
+
     static class AiUnreachableException extends IllegalStateException {
         AiUnreachableException(String msg, Throwable cause) { … }
     }
@@ -1094,8 +1176,13 @@ public class LiveScanTracker {
     private volatile Long jobId;
     private volatile String currentFolder;
     private volatile Instant startedAt;
+    private volatile String paused;
 
     public synchronized void start(Long jobId) { … }
+
+    public void paused(String note) { … }
+
+    public void abandon(String remotePath) { … }
 
     public synchronized void listing(String folder) { … }
 
@@ -1188,6 +1275,18 @@ public class RecordingQueryService {
     public List<Object[]> cachedFilesForPurge(int cleanDays, int alertDays) { … }
 
     public void clearCachePath(long id) { … }
+}
+```
+
+### backend/src/main/java/com/kyntus/detectaud/service/ServiceDownException.java · signatures only
+```java
+public class ServiceDownException extends RuntimeException {
+
+    private final String component;
+
+    public ServiceDownException(String component, String message, Throwable cause) { … }
+
+    public String component() { … }
 }
 ```
 
@@ -1321,4 +1420,4 @@ Bibliothèques : `three` + `@react-three/fiber` (fond), `gsap` (entrée et compt
 Toutes les animations respectent `prefers-reduced-motion`.
 ```
 ## Not included
-- omitted (budget): 105 files — see `[omitted]` in Structure
+- omitted (budget): 106 files — see `[omitted]` in Structure
