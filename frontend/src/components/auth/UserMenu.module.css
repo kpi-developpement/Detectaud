@@ -1,0 +1,34 @@
+.menu {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.who {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 4px 4px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-chip);
+  font-size: 13px;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.name {
+  font-weight: 500;
+}
+
+.role {
+  padding: 2px 8px;
+  border-radius: var(--radius-chip);
+  font-size: 11px;
+  color: var(--ink-2);
+  background: var(--fill-2);
+}
+
+.role.admin {
+  color: var(--gold);
+  background: var(--gold-soft);
+}

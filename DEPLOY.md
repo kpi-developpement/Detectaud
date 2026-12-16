@@ -78,6 +78,17 @@ Après une mise à jour du moteur, lancez **Mots-clés → Ré-évaluer l'histor
 sont re-scorés en arrière-plan (sans re-transcription). « Ré-analyser » sur un appel re-transcrit l'audio
 et ajoute la confiance mot par mot.
 
+## Connexion (deux comptes)
+
+L'application demande un identifiant sur `/login`. Deux comptes, définis dans `.env` :
+
+| Compte | Variables | Droits |
+|---|---|---|
+| Admin | `AUTH_ADMIN_USER`, `AUTH_ADMIN_PASSWORD` | Tout, y compris ajouter, mettre en pause et supprimer les mots-clés, et ré-évaluer l'historique |
+| Utilisateur | `AUTH_USER_USER`, `AUTH_USER_PASSWORD` | Tout le reste ; la page Mots-clés est en lecture seule |
+
+`AUTH_SECRET` signe les sessions (le changer déconnecte tout le monde). `AUTH_SESSION_HOURS` règle la durée d'une session (12 h par défaut). Pas de caractère `$` dans les mots de passe. Après modification : `docker compose up -d frontend`.
+
 ## Carte graphique NVIDIA (débit x5 à x10, transcription large-v3-turbo)
 
 Sur CPU, chaque appel coûte des secondes de calcul : 10 000+ appels/jour plus l'historique

@@ -16,9 +16,11 @@ interface Props {
   keywords: KeywordRule[];
   onRefresh: () => Promise<void>;
   onNotify: (msg: string) => void;
+  /** Seul l'admin ajoute, met en pause ou supprime des mots-clés. */
+  canEdit: boolean;
 }
 
-export default function KeywordsView({ keywords, onRefresh, onNotify }: Props) {
+export default function KeywordsView({ keywords, onRefresh, onNotify, canEdit }: Props) {
   const [query, setQuery] = useState("");
   const [term, setTerm] = useState("");
   const [target, setTarget] = useState<ListName>("LISTE_1");
@@ -113,7 +115,8 @@ export default function KeywordsView({ keywords, onRefresh, onNotify }: Props) {
     );
 
   return (
-    <div className={styles.grid}>
+    <div className={canEdit ? styles.grid : undefined}>
+      {canEdit && (
       <Panel data-reveal>
         <PanelHeader title="Ajouter des mots-clés" subtitle="Les deux listes ont le même poids : une seule occurrence déclenche une alerte." />
         <PanelBody>
@@ -171,11 +174,16 @@ export default function KeywordsView({ keywords, onRefresh, onNotify }: Props) {
           </div>
         </PanelBody>
       </Panel>
+      )}
 
       <Panel data-reveal>
         <PanelHeader
           title={`${keywords.length} mots surveillés`}
-          subtitle="Cliquez sur un mot pour le mettre en pause. Détection insensible aux accents."
+          subtitle={
+            canEdit
+              ? "Cliquez sur un mot pour le mettre en pause. Détection insensible aux accents."
+              : "Consultation seule : seul l'administrateur peut ajouter, mettre en pause ou supprimer des mots-clés."
+          }
           actions={
             <TextInput
               id="kw-filter-search"
@@ -195,13 +203,14 @@ export default function KeywordsView({ keywords, onRefresh, onNotify }: Props) {
                 {listName(l)} <span>{lists[l].length}</span>
               </h3>
               {lists[l].length === 0 ? (
-                <p className={styles.none}>{query ? "Aucun mot ne correspond au filtre." : "Liste vide : ajoutez un premier mot à gauche."}</p>
+                <p className={styles.none}>{query ? "Aucun mot ne correspond au filtre." : canEdit ? "Liste vide : ajoutez un premier mot à gauche." : "Liste vide."}</p>
               ) : (
                 <div className={styles.pills}>
                   {lists[l].map((kw) => (
                     <KeywordPill
                       key={kw.id}
                       kw={kw}
+                      readOnly={!canEdit}
                       onToggle={async () => {
                         await toggleKeyword(kw.id, !kw.active);
                         await onRefresh();
