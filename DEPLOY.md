@@ -85,7 +85,7 @@ L'application demande un identifiant sur `/login`. Deux comptes, définis dans `
 | Compte | Variables | Droits |
 |---|---|---|
 | Admin | `AUTH_ADMIN_USER`, `AUTH_ADMIN_PASSWORD` | Tout, y compris ajouter, mettre en pause et supprimer les mots-clés, et ré-évaluer l'historique |
-| Utilisateur | `AUTH_USER_USER`, `AUTH_USER_PASSWORD` | Tout le reste ; la page Mots-clés est en lecture seule |
+| Utilisateur | `AUTH_USER_USER`, `AUTH_USER_PASSWORD` | Tout le reste ; la liste des mots-clés lui est cachée (il voit seulement les mots détectés dans les appels) |
 
 `AUTH_SECRET` signe les sessions (le changer déconnecte tout le monde). `AUTH_SESSION_HOURS` règle la durée d'une session (12 h par défaut). Pas de caractère `$` dans les mots de passe. Après modification : `docker compose up -d frontend`.
 
