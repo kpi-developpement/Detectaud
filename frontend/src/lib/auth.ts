@@ -99,8 +99,11 @@ export async function checkCredentials(username: string, password: string): Prom
   return found;
 }
 
-/** Actions réservées à l'admin : tout ce qui modifie le dictionnaire de mots-clés. */
+/**
+ * Réservé à l'admin : la liste des mots-clés (lecture comprise) et la ré-évaluation de l'historique.
+ * L'utilisateur voit seulement les mots détectés dans chaque appel.
+ */
 export function isAdminOnly(pathname: string, method: string): boolean {
-  if (method === "GET" || method === "HEAD" || method === "OPTIONS") return false;
-  return pathname === "/api/keywords" || pathname.startsWith("/api/keywords/") || pathname === "/api/recordings/re-evaluate";
+  if (pathname === "/api/keywords" || pathname.startsWith("/api/keywords/")) return true;
+  return pathname.startsWith("/api/recordings/re-evaluate") && method !== "GET" && method !== "HEAD";
 }

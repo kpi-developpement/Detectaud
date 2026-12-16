@@ -19,7 +19,7 @@ export async function proxy(req: NextRequest) {
   }
 
   if (isApi && session.r !== "admin" && isAdminOnly(pathname, req.method)) {
-    return NextResponse.json({ error: "Réservé à l'administrateur : seul l'admin peut modifier les mots-clés." }, { status: 403 });
+    return NextResponse.json({ error: "Réservé à l'administrateur : la liste des mots-clés est visible seulement par l'admin." }, { status: 403 });
   }
 
   return NextResponse.next();

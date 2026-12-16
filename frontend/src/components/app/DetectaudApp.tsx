@@ -163,13 +163,17 @@ export default function DetectaudApp({ user }: { user: AppUser }) {
     return () => ctrl.abort();
   }, [selectedId]);
 
+  const isAdmin = user.role === "admin";
+
   const loadKeywords = useCallback(async () => {
+    // La liste des mots-clés est réservée à l'admin
+    if (!isAdmin) return;
     try {
       setKeywords(await fetchKeywords());
     } catch {
       // ignore
     }
-  }, []);
+  }, [isAdmin]);
 
   useEffect(() => {
     const t = setTimeout(loadWorkspace, search ? 250 : 0);
@@ -260,7 +264,7 @@ export default function DetectaudApp({ user }: { user: AppUser }) {
     { id: "audit", label: "Surveillance", count: (overview?.fraudAlertsTotal ?? 0) + (overview?.toReviewAlerts ?? 0), alert: true },
     { id: "folders", label: scanning ? "Suivi · en direct" : "Dossiers analysés", count: folderStats.length },
     { id: "nas", label: "NAS et scans" },
-    { id: "keywords", label: "Mots-clés", count: keywords.length },
+    ...(isAdmin ? [{ id: "keywords" as const, label: "Mots-clés", count: keywords.length }] : []),
     { id: "settings", label: "IA et paramètres" },
   ];
 
@@ -358,10 +362,10 @@ export default function DetectaudApp({ user }: { user: AppUser }) {
                 onNotify={notify}
               />
             )}
-            {tab === "keywords" && (
+            {tab === "keywords" && isAdmin && (
               <KeywordsView
                 keywords={keywords}
-                canEdit={user.role === "admin"}
+                canEdit
                 onRefresh={async () => {
                   await Promise.all([loadKeywords(), loadWorkspace()]);
                 }}
