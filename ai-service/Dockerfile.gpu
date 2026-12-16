@@ -1,0 +1,27 @@
+# AI service on an NVIDIA GPU (CUDA 12 + cuDNN 9, what CTranslate2 4.x expects).
+# Needs on the host: NVIDIA driver + nvidia-container-toolkit. Used by docker-compose.gpu.yml.
+FROM nvidia/cuda:12.4.1-cudnn-runtime-ubuntu22.04
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    DEBIAN_FRONTEND=noninteractive \
+    WHISPER_DOWNLOAD_ROOT=/app/models/whisper
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    python3 python3-pip ffmpeg curl \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+COPY requirements.txt .
+RUN pip3 install --no-cache-dir -r requirements.txt
+
+COPY app ./app
+COPY training ./training
+
+RUN mkdir -p /app/models/whisper /app/models/kyntus-fraud-camembert
+
+EXPOSE 8000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s CMD curl -fsS http://127.0.0.1:8000/health || exit 1
+
+CMD ["python3", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

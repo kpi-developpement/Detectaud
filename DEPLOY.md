@@ -77,3 +77,18 @@ Ajouter un serveur IA : sur une autre machine, mettre `AI_SERVICE_BIND=0.0.0.0` 
 Après une mise à jour du moteur, lancez **Mots-clés → Ré-évaluer l'historique** : les anciens appels
 sont re-scorés en arrière-plan (sans re-transcription). « Ré-analyser » sur un appel re-transcrit l'audio
 et ajoute la confiance mot par mot.
+
+## Carte graphique NVIDIA (débit x5 à x10, transcription large-v3-turbo)
+
+Sur CPU, chaque appel coûte des secondes de calcul : 10 000+ appels/jour plus l'historique
+demandent un GPU. Avec une carte NVIDIA (pilote + `nvidia-container-toolkit` installés) :
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
+```
+
+Le service IA passe alors sur `large-v3-turbo` (le modèle précis) pour tous les appels, sans
+seconde passe. Réglages : `WHISPER_MODEL_SIZE_GPU`, `WHISPER_NUM_WORKERS_GPU` (4),
+`WHISPER_BEAM_SIZE_GPU` (5), `WHISPER_COMPUTE_TYPE_GPU` (`int8_float16`). Mettre
+`SCAN_PARALLELISM` à environ 2 × `WHISPER_NUM_WORKERS_GPU`.
+Non testé sur la machine de production : vérifier `docker compose logs ai-service` (« Whisper ready … device=cuda »).
