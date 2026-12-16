@@ -1,0 +1,24 @@
+# GPU override for the AI service. Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
+# Needs an NVIDIA GPU, its driver and nvidia-container-toolkit on the host.
+services:
+  ai-service:
+    build:
+      context: ./ai-service
+      dockerfile: Dockerfile.gpu
+    environment:
+      WHISPER_DEVICE: cuda
+      WHISPER_COMPUTE_TYPE: ${WHISPER_COMPUTE_TYPE_GPU:-int8_float16}
+      WHISPER_MODEL_SIZE: ${WHISPER_MODEL_SIZE_GPU:-large-v3-turbo}
+      WHISPER_BEAM_SIZE: ${WHISPER_BEAM_SIZE_GPU:-5}
+      WHISPER_NUM_WORKERS: ${WHISPER_NUM_WORKERS_GPU:-4}
+      WHISPER_BATCH_SIZE: ${WHISPER_BATCH_SIZE_GPU:-8}
+      # the GPU model is already the accurate one: no second pass needed
+      WHISPER_REFINE_MODEL: ""
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]

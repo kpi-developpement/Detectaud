@@ -1,11 +1,11 @@
 # Project: Detectaud
-_llm_extractor v3.0 · 2026-12-16 11:05 · 31 files · ~13,908 tokens_
+_llm_extractor v3.0 · 2026-12-16 11:53 · 31 files · ~13,551 tokens_
 
 > **How to read:** comments and import/using/package lines are stripped; files marked `[sig]` show signatures only: `{ … }` / `...` = body omitted; `[omitted]` = exists in the project but left out (token budget); `***` = redacted secret.
 
 ## Overview
 **Stack:** FastAPI, Python, Next.js 16, React 19, Three.js, R3F, TypeScript, Framer Motion, GSAP
-**Files:** tsx 38, css 31, java 24, py 16, ts 8, md 6, yaml 3, dockerfile 3, text 2, xml 2, json 2, bash 1, js 1
+**Files:** tsx 38, css 31, java 24, py 16, ts 8, md 6, yaml 4, dockerfile 4, text 2, xml 2, json 2, bash 1, js 1
 **Manifests:**
 - `ai-service/requirements.txt` — deps: fastapi, uvicorn, python-multipart, python-dotenv, pydantic, numpy, av, imageio-ffmpeg, ctranslate2, faster-whisper, httpx
 - `frontend/package.json` — scripts: dev=`next dev` | build=`next build` | start=`next start` | lint=`eslint` · deps: @react-three/fiber@9.8.2, framer-motion@15.0.2, geist@1.10.0, gsap@3.15.1, next@16.5.1, react@19.3.1, react-dom@19.3.1, three@0.187.0 · devDeps: @types/node, @types/react, @types/react-dom, @types/three, eslint, eslint-config-next, typescript
@@ -42,6 +42,7 @@ Detectaud/
     training/
       train_camembert_fraud.py [sig]
     Dockerfile
+    Dockerfile.gpu
     requirements-training.txt
     requirements.txt
   backend/
@@ -59,7 +60,6 @@ Detectaud/
           AudioRecording.java [omitted]
         repository/ (4 files omitted)
         service/
-          AiClientService.java [sig]
           AudioCacheService.java [sig]
           DatabaseMaintenance.java [sig]
           LiveScanTracker.java [sig]
@@ -67,6 +67,7 @@ Detectaud/
           RecordingEnricher.java [sig]
           RecordingQueryService.java [sig]
           ServiceDownException.java [sig]
+          AiClientService.java [omitted]
           ScanOrchestratorService.java [omitted]
           SmbNasService.java [omitted]
         DetectaudApplication.java
@@ -101,10 +102,7 @@ Detectaud/
     … +6 files omitted
   scripts/ (1 files omitted)
   README.md
-  .env.example [omitted]
-  AGENTS.md [omitted]
-  DEPLOY.md [omitted]
-  docker-compose.yml [omitted]
+  … +5 files omitted
 ```
 
 ## Files
@@ -186,6 +184,35 @@ EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=40s CMD curl -fsS http://127.0.0.1:8000/health || exit 1
 
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+```
+
+### ai-service/Dockerfile.gpu
+```dockerfile
+FROM nvidia/cuda:12.4.1-cudnn-runtime-ubuntu22.04
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    DEBIAN_FRONTEND=noninteractive \
+    WHISPER_DOWNLOAD_ROOT=/app/models/whisper
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    python3 python3-pip ffmpeg curl \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+COPY requirements.txt .
+RUN pip3 install --no-cache-dir -r requirements.txt
+
+COPY app ./app
+COPY training ./training
+
+RUN mkdir -p /app/models/whisper /app/models/kyntus-fraud-camembert
+
+EXPOSE 8000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s CMD curl -fsS http://127.0.0.1:8000/health || exit 1
+
+CMD ["python3", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
 ```
 
 ### ai-service/requirements-training.txt
@@ -1028,64 +1055,6 @@ public class ScanJob {
 }
 ```
 
-### backend/src/main/java/com/kyntus/detectaud/service/AiClientService.java · signatures only
-```java
-@Service
-public class AiClientService {
-
-    private static final Logger log = LoggerFactory.getLogger(AiClientService.class);
-
-    private final KeywordRuleRepository keywordRepo;
-    private final ObjectMapper objectMapper;
-    private final RestTemplate restTemplate;
-
-    @Value("${detectaud.ai-service-url:http://localhost:8000}")
-    private String aiServiceUrl;
-
-    @Value("${detectaud.ai-service-urls:}")
-    private String extraAiServiceUrls;
-
-    private volatile List<String> endpoints;
-    private final Map<String, java.util.concurrent.atomic.AtomicInteger> inFlight = new java.util.concurrent.ConcurrentHashMap<>();
-
-    private final RestTemplate quickTemplate;
-
-    private volatile List<Map<String, Object>> cachedKeywords;
-    private volatile long cachedKeywordsAt;
-
-    public AiClientService(
-            KeywordRuleRepository keywordRepo,
-            ObjectMapper objectMapper,
-            @Value("${detectaud.ai.connect-timeout-sec:5}") int connectTimeoutSec,
-            @Value("${detectaud.ai.read-timeout-sec:900}") int readTimeoutSec
-    ) { … }
-
-    private List<Map<String, Object>> keywordPayload() { … }
-
-    public void invalidateKeywords() { … }
-
-    public List<String> transcriptionEndpoints() { … }
-
-    private List<String> endpointsByLoad() { … }
-
-    public JsonNode analyzeAudioFile(Path audioFilePath) throws Exception { … }
-
-    public boolean anyServerUp() { … }
-
-    static boolean isServiceSideFailure(int status, String detail) { … }
-
-    static class AiUnreachableException extends IllegalStateException {
-        AiUnreachableException(String msg, Throwable cause) { … }
-    }
-
-    private JsonNode analyzeAudioFileOn(String base, Path audioFilePath) throws Exception { … }
-
-    public JsonNode reAnalyzeTranscript(String transcript, String segmentsJson) throws Exception { … }
-
-    public Map<String, Object> fetchAiStatus() { … }
-}
-```
-
 ### backend/src/main/java/com/kyntus/detectaud/service/AudioCacheService.java · signatures only
 ```java
 @Service
@@ -1420,4 +1389,4 @@ Bibliothèques : `three` + `@react-three/fiber` (fond), `gsap` (entrée et compt
 Toutes les animations respectent `prefers-reduced-motion`.
 ```
 ## Not included
-- omitted (budget): 106 files — see `[omitted]` in Structure
+- omitted (budget): 108 files — see `[omitted]` in Structure
