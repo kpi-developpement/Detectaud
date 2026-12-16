@@ -1,11 +1,11 @@
 # Project: Detectaud
-_llm_extractor v3.0 · 2026-12-16 11:53 · 31 files · ~13,551 tokens_
+_llm_extractor v3.0 · 2026-12-16 13:21 · 31 files · ~13,657 tokens_
 
 > **How to read:** comments and import/using/package lines are stripped; files marked `[sig]` show signatures only: `{ … }` / `...` = body omitted; `[omitted]` = exists in the project but left out (token budget); `***` = redacted secret.
 
 ## Overview
 **Stack:** FastAPI, Python, Next.js 16, React 19, Three.js, R3F, TypeScript, Framer Motion, GSAP
-**Files:** tsx 38, css 31, java 24, py 16, ts 8, md 6, yaml 4, dockerfile 4, text 2, xml 2, json 2, bash 1, js 1
+**Files:** tsx 41, css 33, java 24, py 16, ts 12, md 6, yaml 4, dockerfile 4, text 2, xml 2, json 2, bash 1, js 1
 **Manifests:**
 - `ai-service/requirements.txt` — deps: fastapi, uvicorn, python-multipart, python-dotenv, pydantic, numpy, av, imageio-ffmpeg, ctranslate2, faster-whisper, httpx
 - `frontend/package.json` — scripts: dev=`next dev` | build=`next build` | start=`next start` | lint=`eslint` · deps: @react-three/fiber@9.8.2, framer-motion@15.0.2, geist@1.10.0, gsap@3.15.1, next@16.5.1, react@19.3.1, react-dom@19.3.1, three@0.187.0 · devDeps: @types/node, @types/react, @types/react-dom, @types/three, eslint, eslint-config-next, typescript
@@ -17,8 +17,8 @@ _llm_extractor v3.0 · 2026-12-16 11:53 · 31 files · ~13,551 tokens_
 - **ai-service/app/main.py**: GET /health · GET /models/status · POST /analyze-text · POST /analyze-audio
 
 ### Front routes
-- pages: `/`
-- api: `/api/[...path] [GET,POST,PUT,PATCH,DELETE]`
+- pages: `/` · `/login`
+- api: `/api/[...path] [GET,POST,PUT,PATCH,DELETE]` · `/auth/login [POST]` · `/auth/logout [POST]`
 
 ### Data models
 KeywordInput, TranscriptWord, TranscriptSegment, KeywordMatchOut, SemanticSignalOut, FraudAnalysisResponse, AnalyzeTextRequest, KeywordRule, NasSettingsEntity, ScanJob
@@ -80,13 +80,16 @@ Detectaud/
       app/
         api/[...path]/
           route.ts [sig]
+        auth/ (2 files omitted)
+        login/ (1 files omitted)
         layout.tsx [sig]
-        page.tsx
+        page.tsx [sig]
         globals.css [omitted]
       components/
         animation/ (5 files omitted)
         app/ (2 files omitted)
         audit/ (12 files omitted)
+        auth/ (4 files omitted)
         background/ (3 files omitted)
         folders/ (4 files omitted)
         help/ (4 files omitted)
@@ -97,7 +100,8 @@ Detectaud/
         table/ (4 files omitted)
         ui/ (12 files omitted)
         README.md
-      lib/ (4 files omitted)
+      lib/ (5 files omitted)
+      proxy.ts [omitted]
     README.md
     … +6 files omitted
   scripts/ (1 files omitted)
@@ -1326,13 +1330,16 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) { … }
 ```
 
-### frontend/src/app/page.tsx
+### frontend/src/app/page.tsx · signatures only
 ```tsx
+import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
 import DetectaudApp from "@/components/app/DetectaudApp";
+import { SESSION_COOKIE, verifySession } from "@/lib/auth";
 
-export default function Page() {
-  return <DetectaudApp />;
-}
+export const dynamic = "force-dynamic";
+
+export default async function Page() { … }
 ```
 
 ### frontend/src/app/api/[...path]/route.ts · signatures only
@@ -1389,4 +1396,4 @@ Bibliothèques : `three` + `@react-three/fiber` (fond), `gsap` (entrée et compt
 Toutes les animations respectent `prefers-reduced-motion`.
 ```
 ## Not included
-- omitted (budget): 108 files — see `[omitted]` in Structure
+- omitted (budget): 117 files — see `[omitted]` in Structure
