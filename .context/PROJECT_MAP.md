@@ -1,5 +1,5 @@
 # Project: Detectaud
-_llm_extractor v3.0 · 2026-12-15 15:37 · 29 files · ~13,098 tokens_
+_llm_extractor v3.0 · 2026-12-15 15:36 · 29 files · ~13,098 tokens_
 
 > **How to read:** comments and import/using/package lines are stripped; files marked `[sig]` show signatures only: `{ … }` / `...` = body omitted; `[omitted]` = exists in the project but left out (token budget); `***` = redacted secret.
 

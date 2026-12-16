@@ -56,6 +56,8 @@ docker compose up -d --build
 | `WHISPER_REFINE_BEAM` / `WHISPER_REFINE_WORKERS` | `5` / `1` | Précision et parallélisme de la 2e passe |
 | `REFINE_BELOW_CONFIDENCE` | `0` | 2e passe aussi si la confiance moyenne est sous ce seuil |
 | `AI_SERVICE_URLS` | vide | Serveurs IA en plus (virgules) : répartition au moins chargé + bascule si l'un tombe |
+| `SCAN_OUTAGE_MAX_MIN` | `30` | Service IA / NAS en panne : pause et nouvel essai, arrêt après N min (rien n'est compté en erreur) |
+| `TRANSCRIPT_FIXES` | vide | Mots métier mal entendus à corriger, en plus de la liste intégrée : `entendu=>correct; autre=>correct` |
 | `STORAGE_KEEP_WORDS_FOR_CLEAN` | `false` | Détail mot par mot gardé seulement pour les appels à risque |
 
 ### Débit : préréglage CPU recommandé

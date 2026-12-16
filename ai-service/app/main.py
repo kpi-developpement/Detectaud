@@ -12,6 +12,7 @@ from .config import settings
 from .keyword_engine import get_default_keywords, scan_keywords_in_segments
 from .schemas import AnalyzeTextRequest, FraudAnalysisResponse, KeywordInput
 from .semantic_fraud import analyze_fraud_semantics, camembert_classifier
+from .text_fixes import fix_segments, fix_text
 from .transcriber import TranscriptionResult, prepare_audio, refiner, transcriber
 
 logging.basicConfig(
@@ -66,6 +67,12 @@ def models_status() -> dict:
 
 
 def _build_response(transcript, language, duration_sec, segments, keywords, speech_sec=None, confidence=None) -> FraudAnalysisResponse:
+    # Misheard business words ("Ufi" -> wifi, "Quintos" -> Kyntus) fixed before any detection
+    if segments:
+        if fix_segments(segments):
+            transcript = " ".join(s.text for s in segments if s.text).strip()
+    elif transcript:
+        transcript, _ = fix_text(transcript)
     kw_matches = scan_keywords_in_segments(transcript=transcript, segments=segments, keywords=keywords)
     sem = analyze_fraud_semantics(transcript=transcript, keyword_matches=kw_matches, segments=segments)
     counted = [m for m in kw_matches if m.assessment in ("SUSPECT", "LOW_CONFIDENCE")]

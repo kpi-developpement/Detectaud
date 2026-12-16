@@ -122,3 +122,14 @@ button.row:not(:disabled):hover {
     grid-template-columns: 1fr;
   }
 }
+
+.paused {
+  margin: 0 var(--s-6) var(--s-4);
+  padding: var(--s-3) var(--s-4);
+  border: 1px solid var(--fraud-line);
+  border-radius: 12px;
+  background: var(--fraud-soft);
+  color: var(--ink);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}

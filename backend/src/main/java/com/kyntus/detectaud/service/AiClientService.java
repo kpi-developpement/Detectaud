@@ -113,21 +113,47 @@ public class AiClientService {
 
     public JsonNode analyzeAudioFile(Path audioFilePath) throws Exception {
         List<String> candidates = endpointsByLoad();
-        IllegalStateException last = null;
+        RuntimeException last = null;
         for (String base : candidates) {
             var counter = inFlight.computeIfAbsent(base, k -> new java.util.concurrent.atomic.AtomicInteger());
             counter.incrementAndGet();
             try {
                 return analyzeAudioFileOn(base, audioFilePath);
-            } catch (AiUnreachableException ex) {
-                // server down: try the next one, the audio is not lost
+            } catch (AiUnreachableException | ServiceDownException ex) {
+                // server down or unable to work: try the next one, the audio is not lost
                 last = ex;
                 log.warn("{} — essai sur le serveur IA suivant", ex.getMessage());
             } finally {
                 counter.decrementAndGet();
             }
         }
-        throw last != null ? last : new IllegalStateException("Aucun service IA configuré.");
+        if (last != null) {
+            throw new ServiceDownException("IA", candidates.size() > 1
+                    ? "Aucun serveur IA ne répond (" + candidates.size() + " essayés) : " + last.getMessage()
+                    : last.getMessage(), last);
+        }
+        throw new IllegalStateException("Aucun service IA configuré.");
+    }
+
+    /** True when at least one transcription server answers its health check. */
+    public boolean anyServerUp() {
+        for (String base : transcriptionEndpoints()) {
+            try {
+                ResponseEntity<String> r = quickTemplate.getForEntity(base + "/health", String.class);
+                if (r.getStatusCode().is2xxSuccessful()) return true;
+            } catch (Exception ignored) {
+                // next one
+            }
+        }
+        return false;
+    }
+
+    /** HTTP answers that mean "the AI service cannot work right now" rather than "bad audio". */
+    static boolean isServiceSideFailure(int status, String detail) {
+        if (status == 502 || status == 503 || status == 504) return true;
+        String d = detail == null ? "" : detail.toLowerCase(java.util.Locale.ROOT);
+        return d.contains("indisponible") || d.contains("no space left") || d.contains("out of memory")
+                || d.contains("cannot allocate memory") || d.contains("model is loading");
     }
 
     /** Network failure (not an analysis error): another AI server can take the audio. */
@@ -162,7 +188,11 @@ public class AiClientService {
             } catch (Exception ignored) {
                 // body was not JSON
             }
-            throw new IllegalStateException("Service IA (" + httpEx.getStatusCode().value() + ") : " + detail, httpEx);
+            int code = httpEx.getStatusCode().value();
+            if (isServiceSideFailure(code, detail)) {
+                throw new ServiceDownException("IA", "Service IA hors service (" + code + ") : " + detail, httpEx);
+            }
+            throw new IllegalStateException("Service IA (" + code + ") : " + detail, httpEx);
         } catch (org.springframework.web.client.ResourceAccessException netEx) {
             if (netEx.getCause() instanceof java.net.SocketTimeoutException
                     && !(netEx.getCause() instanceof java.net.ConnectException)

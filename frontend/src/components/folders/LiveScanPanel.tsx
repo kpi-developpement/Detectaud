@@ -67,8 +67,13 @@ export default function LiveScanPanel({ scanRunning, onOpenRecording }: Props) {
             ? `${live.inFlight.length} appel(s) en cours d'analyse${live.currentFolder ? ` · dossier ${live.currentFolder}` : ""}`
             : "Le scan est terminé. Résultats des derniers appels traités."
         }
-        actions={live.running ? <Badge tone="gold" dot>En cours</Badge> : undefined}
+        actions={live.running ? (live.paused ? <Badge tone="error" dot>En pause</Badge> : <Badge tone="gold" dot>En cours</Badge>) : undefined}
       />
+      {live.running && live.paused && (
+        <p className={styles.paused} role="status">
+          <strong>Scan en pause.</strong> {live.paused} Aucun appel n&apos;est compté en erreur pendant la panne : le scan reprend tout seul.
+        </p>
+      )}
       <div className={styles.grid}>
         <section aria-label="Appels en cours">
           <h3 className={styles.h}>En cours maintenant</h3>

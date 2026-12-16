@@ -45,14 +45,26 @@ public class LiveScanTracker {
     private volatile Long jobId;
     private volatile String currentFolder;
     private volatile Instant startedAt;
+    /** Non-null while the scan waits for the AI service / NAS to come back. */
+    private volatile String paused;
 
     public synchronized void start(Long jobId) {
         this.jobId = jobId;
         this.startedAt = Instant.now();
         this.currentFolder = null;
+        this.paused = null;
         folders.clear();
         inFlight.clear();
         recent.clear();
+    }
+
+    public void paused(String note) {
+        this.paused = note;
+    }
+
+    /** A file given up because of an outage: it is not counted, the next scan takes it again. */
+    public void abandon(String remotePath) {
+        inFlight.remove(remotePath);
     }
 
     public synchronized void listing(String folder) {
@@ -93,6 +105,7 @@ public class LiveScanTracker {
         out.put("jobId", jobId);
         out.put("startedAt", startedAt);
         out.put("currentFolder", currentFolder);
+        out.put("paused", paused);
         List<InFlight> now = new ArrayList<>(inFlight.values());
         now.sort(Comparator.comparing(InFlight::startedAt));
         out.put("inFlight", now);
