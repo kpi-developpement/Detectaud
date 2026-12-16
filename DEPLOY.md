@@ -91,4 +91,4 @@ Le service IA passe alors sur `large-v3-turbo` (le modèle précis) pour tous le
 seconde passe. Réglages : `WHISPER_MODEL_SIZE_GPU`, `WHISPER_NUM_WORKERS_GPU` (4),
 `WHISPER_BEAM_SIZE_GPU` (5), `WHISPER_COMPUTE_TYPE_GPU` (`int8_float16`). Mettre
 `SCAN_PARALLELISM` à environ 2 × `WHISPER_NUM_WORKERS_GPU`.
-Non testé sur la machine de production : vérifier `docker compose logs ai-service` (« Whisper ready … device=cuda »).
+Non testé sur la machine de production : après le premier appel analysé, `curl -s http://127.0.0.1:8010/models/status` doit indiquer `"device": "cuda"`.
