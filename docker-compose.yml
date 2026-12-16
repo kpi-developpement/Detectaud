@@ -154,6 +154,13 @@ services:
     environment:
       BACKEND_INTERNAL_URL: http://backend:2344
       PORT: 3344
+      # Connexion : 2 comptes (admin = gère les mots-clés, utilisateur = le reste)
+      AUTH_SECRET: ${AUTH_SECRET:-}
+      AUTH_ADMIN_USER: ${AUTH_ADMIN_USER:-admin}
+      AUTH_ADMIN_PASSWORD: ${AUTH_ADMIN_PASSWORD:-}
+      AUTH_USER_USER: ${AUTH_USER_USER:-auditeur}
+      AUTH_USER_PASSWORD: ${AUTH_USER_PASSWORD:-}
+      AUTH_SESSION_HOURS: ${AUTH_SESSION_HOURS:-12}
       TZ: ${TZ:-Africa/Casablanca}
     ports:
       - "${FRONTEND_PORT:-3344}:3344"

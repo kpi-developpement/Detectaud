@@ -8,10 +8,12 @@ interface Props {
   kw: KeywordRule;
   onToggle: () => Promise<void>;
   onDelete: () => Promise<void>;
+  /** Utilisateur non admin : le mot s'affiche sans bouton. */
+  readOnly?: boolean;
 }
 
 /** One watched keyword. Click the word to pause/resume it; delete asks for a second click. */
-export default function KeywordPill({ kw, onToggle, onDelete }: Props) {
+export default function KeywordPill({ kw, onToggle, onDelete, readOnly = false }: Props) {
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
 
@@ -29,6 +31,14 @@ export default function KeywordPill({ kw, onToggle, onDelete }: Props) {
       setBusy(false);
     }
   };
+
+  if (readOnly) {
+    return (
+      <span className={`${styles.pill} ${kw.active ? "" : styles.paused}`} title={kw.active ? "Surveillé" : "En pause"}>
+        <span className={styles.term}>{kw.term}</span>
+      </span>
+    );
+  }
 
   return (
     <span className={`${styles.pill} ${kw.active ? "" : styles.paused}`}>

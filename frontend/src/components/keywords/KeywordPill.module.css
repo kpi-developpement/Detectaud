@@ -47,3 +47,14 @@
   color: var(--night-0) !important;
   font-weight: 600;
 }
+
+/* Consultation seule (non admin) */
+span.term {
+  display: inline-flex;
+  align-items: center;
+  padding-right: var(--s-3);
+}
+
+span.term:hover {
+  background: none;
+}

@@ -25,6 +25,7 @@ import ScanProgress from "../layout/ScanProgress";
 import Toast from "../layout/Toast";
 import ThemeToggle from "../layout/ThemeToggle";
 import Topbar from "../layout/Topbar";
+import UserMenu, { type AppUser } from "../auth/UserMenu";
 import NasView from "../nas/NasView";
 import SettingsView from "../settings/SettingsView";
 import Button from "../ui/Button";
@@ -64,7 +65,7 @@ function toSummary(r: AudioRecording, prev?: RecordingSummary): RecordingSummary
 
 const DEFAULT_UNC = "\\\\nas.kyntus.fr\\Enregistrement\\audio_mails";
 
-export default function DetectaudApp() {
+export default function DetectaudApp({ user }: { user: AppUser }) {
   const [tab, setTab] = useState<TabId>("audit");
   const [legendOpen, setLegendOpen] = useState(false);
   const closeLegend = useCallback(() => setLegendOpen(false), []);
@@ -299,6 +300,7 @@ export default function DetectaudApp() {
                   Scanner le NAS
                 </Button>
               )}
+              <UserMenu user={user} />
             </>
           }
         >
@@ -359,6 +361,7 @@ export default function DetectaudApp() {
             {tab === "keywords" && (
               <KeywordsView
                 keywords={keywords}
+                canEdit={user.role === "admin"}
                 onRefresh={async () => {
                   await Promise.all([loadKeywords(), loadWorkspace()]);
                 }}
